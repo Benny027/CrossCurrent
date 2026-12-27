@@ -58,7 +58,7 @@ For a sample setup, see the [8-machine example](docs/architecture.md#example-dep
 ## Roadmap
 
 - [ ] **Architecture** (in progress)
-- [ ] Core and protocol
+- [ ] Core and protocol (in progress: the region and lease rules in `core/`)
 - [ ] Master
 - [ ] Chunk journal
 - [ ] Paper worker
@@ -80,7 +80,7 @@ For a sample setup, see the [8-machine example](docs/architecture.md#example-dep
 | `docs/` | Design docs and diagrams |
 | `experiments/` | Throwaway tests, like [switching servers with no loading screen](experiments/gateway-switch) |
 
-Apart from `gui/` and `experiments/`, the code folders only hold short descriptions for now.
+Apart from `gui/`, `core/` and `experiments/`, the code folders only hold short descriptions for now.
 
 ## Contributing
 
