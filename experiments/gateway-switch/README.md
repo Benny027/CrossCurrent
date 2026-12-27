@@ -76,11 +76,23 @@ Then server a generated a bigger area by itself (`pregenerate.py`, x -384 to 383
 its world was copied over b's. After running both and 4 bot crossings, 24 of 1,536 chunks differed, by 219
 blocks: flowing water and lava, growing grass and amethyst. Past that area they still don't match.
 
+## When one server is off
+
+Server a was turned off while a player was on server b, and the player walked into a's side.
+
+- They weren't kicked and could keep going. The gateway couldn't reach a, so they stayed on b, which has its own
+  copy of that land.
+- They placed 44 blocks there. When a was back, the gateway moved them over by itself, and **all 44 were missing**.
+  Only b had them.
+- The gateway tried to reach a 866 times, because it tried again whenever the player moved.
+
 ## What it means for the design
 
+- **Land that nobody runs can't be changed.** Otherwise players build things that disappear. The architecture doc
+  says this now: it stays read-only until the master gives it to another worker.
+- **The gateway shouldn't try by itself.** The master tells it who runs what, so it can wait for the new owner.
 - **Generate every chunk once.** The same seed isn't enough for trees and ores, so a worker always has to
   load a chunk another one already made, and never make its own copy. The architecture doc says this now.
-
 - **Get ready before the border, not after it.** During that half second the player is still on the
   old server, up to 9 blocks into the other region. Starting early also hides it.
 - **Paper limits chunks to 75 a second for each player.** With that limit, getting ready took 3.5

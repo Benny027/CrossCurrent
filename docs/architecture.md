@@ -616,8 +616,26 @@ borders.
 ## Failure handling
 
 **Worker or machine crash (Decided):** the machine watchdog and lease expiry
-catch it, and the master reassigns its regions (see Storage). Players stay
-connected through the gateway and see a short freeze.
+catch it, and the master gives its regions to other workers with new leases
+(see Storage). Players stay connected through the gateway. Until the new
+leases are out, these regions have no owner.
+
+**Land with no owner (Decided):** nothing can change in a region that nobody
+has a lease for.
+- **Players can't change anything there:** no placing or breaking blocks,
+  opening chests, picking up items or hurting mobs. That's the same for
+  players who were already there and players who walk in.
+- **Nothing runs there:** no mobs, redstone, growing or flowing water.
+- **Another worker takes over:** the master gives it a lease, it loads the
+  region from the journal, and everything works again. If no worker can take
+  it, the region stays like this until one can.
+- **The journal enforces it too:** it rejects every save from a worker that
+  doesn't have the lease.
+
+**What players see there (Proposed):** the last saved version of the land. The
+nearest worker loads it from the journal as a read-only view, like the strip
+along its borders, and runs the player meanwhile. Chunks that were never saved
+can't be shown, so players stop at their edge.
 
 **Gateway crash (Decided):** with several gateways, only the players on the
 dead gateway are disconnected; they rejoin through another one.
@@ -629,8 +647,8 @@ live for players already online:
   owned regions (the gateway uses its copy of the routing map), and saving
   (the chunk journal is on its own machine, not the master's).
 - **Paused until the master returns:** new players can't join (the gateway
-  shows a "server is busy, try again in a moment" message), regions with no
-  owner can't be loaded or generated (players stop at their edge),
+  shows a "server is busy, try again in a moment" message), giving regions
+  with no owner to a worker (players can't change anything there, see above),
   rebalancing, and recovering regions from a worker that crashes meanwhile.
 - **Leases are frozen:** nothing can renew them, so workers keep running the
   regions they hold instead of letting the leases expire. When the master
