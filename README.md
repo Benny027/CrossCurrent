@@ -78,8 +78,9 @@ For a sample setup, see the [8-machine example](docs/architecture.md#example-dep
 | `platforms/paper/` | The PaperMC worker |
 | `gui/` | The master GUI, in beta, and a temporary simulator that feeds it |
 | `docs/` | Design docs and diagrams |
+| `experiments/` | Throwaway tests, like [switching servers with no loading screen](experiments/gateway-switch) |
 
-Apart from `gui/`, the code folders only hold short descriptions for now.
+Apart from `gui/` and `experiments/`, the code folders only hold short descriptions for now.
 
 ## Contributing
 

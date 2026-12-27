@@ -429,6 +429,10 @@ Commands have to reach every server that needs them to work properly.
 
 ## Crossing a border (Proposed)
 
+> **Tested:** a throwaway gateway moved a real Minecraft client between two Paper servers with no loading
+> screen. See the [gateway switch test](../experiments/gateway-switch) for the results and what they
+> change in this plan.
+
 ![A player crossing from Worker A to Worker B](images/diagram-border-crossing.svg)
 
 **The rule: the owner is always in charge.** Whatever is in a region
@@ -523,9 +527,14 @@ keeping entity IDs straight, and the one-tick delay for redstone at borders.
 
 1. **Same seed and settings everywhere.** Every worker gets the same seed and
    generator settings from the master's config, so whichever worker
-   generates a chunk produces exactly the same terrain, biomes and structure
-   layouts.
-2. **The owner generates its own chunks.**
+   generates a chunk produces the same land shape, biomes and structure
+   layouts. Trees, snow and ores can still come out differently, probably
+   because they spill into neighboring chunks and depend on which chunk is
+   generated first.
+2. **The owner generates its own chunks, and each chunk only once.** It's saved
+   to the journal, and from then on every worker loads that copy instead of
+   generating its own. Otherwise players would see the terrain change when they
+   cross a border.
 3. **Border chunks get a temporary generation lease.** New chunks need their
    neighbors while generating, because trees, ores and structure pieces
    spill across chunk edges. When a new chunk is on a border, the master
