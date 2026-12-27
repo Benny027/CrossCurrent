@@ -60,7 +60,7 @@ For a sample setup, see the [8-machine example](docs/architecture.md#example-dep
 - [ ] **Architecture** (in progress)
 - [ ] Core and protocol (in progress: the region and lease rules in `core/`)
 - [ ] Master
-- [ ] Chunk journal
+- [ ] Chunk journal (in progress: saving and compacting work, not over the network yet)
 - [ ] Paper worker
 - [ ] Gateway
 - [ ] Border crossing
@@ -73,6 +73,7 @@ For a sample setup, see the [8-machine example](docs/architecture.md#example-dep
 |---|---|
 | `core/` | Shared region and chunk logic, with no loader code |
 | `protocol/` | Messages between the master, workers and gateway |
+| `journal/` | Saves every chunk, and turns the saves into a normal Minecraft world |
 | `master/` | Assigns regions to workers based on load |
 | `gateway/` | The proxy players connect to |
 | `platforms/paper/` | The PaperMC worker |
@@ -80,7 +81,7 @@ For a sample setup, see the [8-machine example](docs/architecture.md#example-dep
 | `docs/` | Design docs and diagrams |
 | `experiments/` | Throwaway tests, like [switching servers with no loading screen](experiments/gateway-switch) |
 
-Apart from `gui/`, `core/` and `experiments/`, the code folders only hold short descriptions for now.
+Apart from `gui/`, `core/`, `journal/` and `experiments/`, the code folders only hold short descriptions for now.
 
 ## Contributing
 
