@@ -3,11 +3,13 @@
 The chunk journal: the official copy of the world. Every worker saves to it and loads from it, and the
 compactor turns it into a normal Minecraft world.
 
-It's a library for now. The program that runs on the storage machine, and the messages that workers send
-it, come with `protocol`.
+`JournalServer` is the program for the storage machine. To see it work with real servers, try the
+[cluster test](../experiments/cluster-test).
 
 | Class | What it does |
 |---|---|
+| `JournalServer` | Lets workers use the journal over the network, and compacts it every 30 seconds |
+| `Players` | Player data, in the same files as a normal Paper server |
 | `Journal` | Opens leases, saves, loads, seals and compacts |
 | `WorldFiles` | The normal Minecraft world it compacts into, and reads older chunks from |
 | `ChunkKey`, `ChunkData` | What is saved: a chunk's blocks, entities or points of interest, still compressed |
@@ -51,6 +53,6 @@ it, come with `protocol`.
 
 - **Really cutting the power.** Killing the program isn't the same, because the computer still finishes writing.
 - Running it on Windows and Linux.
-- Compacting by itself every few minutes. Something has to call `compact()`.
-- Player data, a second copy on another machine, and snapshots.
+- A second copy on another machine, and snapshots.
+- Statistics and advancements of players. Each worker still has its own.
 - New Minecraft versions (26 and up) may use other folders. `WorldFiles` takes any folder for each dimension.

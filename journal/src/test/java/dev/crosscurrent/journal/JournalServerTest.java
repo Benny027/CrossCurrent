@@ -1,0 +1,106 @@
+package dev.crosscurrent.journal;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import dev.crosscurrent.core.*;
+import dev.crosscurrent.protocol.*;
+import java.net.*;
+import java.nio.file.Path;
+import java.util.*;
+import java.util.concurrent.CompletableFuture;
+import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.io.TempDir;
+
+@Timeout(20)
+class JournalServerTest {
+    private static final Region LAND = Region.between(Dimension.OVERWORLD, 0, 0, 7, 7);
+    private static final ChunkPos CHUNK = new ChunkPos(Dimension.OVERWORLD, 1, 2);
+
+    @TempDir Path folder;
+    private JournalServer server;
+    private Link a;
+    private Link b;
+
+    @BeforeEach
+    void start() throws Exception {
+        server = new JournalServer(folder.resolve("journal"), folder.resolve("server"), "storage", 0);
+        a = connect("a");
+        b = connect("b");
+    }
+
+    @AfterEach
+    void stop() throws Exception {
+        a.close();
+        b.close();
+        server.close();
+    }
+
+    private Link connect(String name) throws Exception {
+        return Link.open(new Socket(InetAddress.getLoopbackAddress(), server.port()), Links.me("worker", name, 0, 0), (link, m) -> {}).start();
+    }
+
+    private static Message save(long version, String text) {
+        return new Message.SaveChunks(version, List.of(new Message.Piece(Message.Kind.BLOCKS, CHUNK, ChunkData.NONE, text.getBytes())));
+    }
+
+    private static String load(Link link) throws Exception {
+        Message.Loaded l = (Message.Loaded) link.ask(new Message.LoadChunk(Message.Kind.BLOCKS, CHUNK)).get();
+        return l.found() ? new String(l.data()) : null;
+    }
+
+    @Test
+    void theNewOwnerWaitsForTheOldOnesLastSave() throws Exception {
+        assertNull(load(a));
+        assertTrue(a.askOk(new Message.OpenLease(new Lease(1, LAND, "a"), 5_000)).get());
+        assertTrue(a.askOk(save(1, "first")).get());
+        CompletableFuture<Boolean> open = b.askOk(new Message.OpenLease(new Lease(2, LAND, "b"), 5_000));
+        Thread.sleep(100);
+        assertFalse(open.isDone());
+        assertTrue(a.askOk(save(1, "last")).get());
+        assertTrue(a.askOk(new Message.Seal(1)).get());
+        assertTrue(open.get());
+        assertEquals("last", load(b));
+        assertFalse(a.askOk(save(1, "too late")).get());
+        assertTrue(b.askOk(save(2, "new")).get());
+        assertEquals("new", load(a));
+        server.compact();
+        assertEquals("new", load(a));
+    }
+
+    /** A crashed worker never seals, and must not get its saves in after someone else took over. */
+    @Test
+    void aCrashedOwnerDoesntBlockTheLand() throws Exception {
+        assertTrue(a.askOk(new Message.OpenLease(new Lease(1, LAND, "a"), 0)).get());
+        assertTrue(a.askOk(save(1, "before the crash")).get());
+        assertTrue(b.askOk(new Message.OpenLease(new Lease(2, LAND, "b"), 200)).get());
+        assertEquals("before the crash", load(b));
+        assertFalse(a.askOk(save(1, "woke up again")).get());
+        assertFalse(a.askOk(new Message.OpenLease(new Lease(1, LAND, "a"), 0)).get());
+    }
+
+    @Test
+    void nobodyWaitsForSomeoneWhosGone() throws Exception {
+        assertTrue(a.askOk(new Message.OpenLease(new Lease(1, LAND, "a"), 0)).get());
+        assertTrue(a.askOk(save(1, "before the crash")).get());
+        a.close();
+        long start = System.nanoTime();
+        assertTrue(b.askOk(new Message.OpenLease(new Lease(2, LAND, "b"), 20_000)).get());
+        assertTrue(System.nanoTime() - start < 5_000_000_000L);
+        assertEquals("before the crash", load(b));
+    }
+
+    @Test
+    void onlyTheLastClaimSavesAPlayer() throws Exception {
+        UUID player = new UUID(1, 2);
+        Message.Spot spot = new Message.Spot(Dimension.NETHER, 1.5, 64, -3.25, 90, -10);
+        assertFalse(((Message.PlayerData) a.ask(new Message.LoadPlayer(player)).get()).found());
+        long first = ((Message.Claimed) a.ask(new Message.ClaimPlayer(player)).get()).turn();
+        assertTrue(a.askOk(new Message.SavePlayer(player, first, spot, new byte[] {1})).get());
+        long second = ((Message.Claimed) b.ask(new Message.ClaimPlayer(player)).get()).turn();
+        assertFalse(a.askOk(new Message.SavePlayer(player, first, spot, new byte[] {2})).get());
+        assertTrue(b.askOk(new Message.SavePlayer(player, second, spot, new byte[] {3})).get());
+        Message.PlayerData data = (Message.PlayerData) a.ask(new Message.LoadPlayer(player)).get();
+        assertArrayEquals(new byte[] {3}, data.data());
+        assertEquals(spot, data.spot());
+    }
+}

@@ -10,7 +10,7 @@ repositories {
 
 // Only the tests use an outside library.
 dependencies {
-    api(project(":core"))
+    api(project(":protocol"))
     testImplementation(platform("org.junit:junit-bom:5.11.4"))
     testImplementation("org.junit.jupiter:junit-jupiter")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")

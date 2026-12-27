@@ -1,5 +1,35 @@
 # gateway
 
-The proxy players connect to (built from scratch instead of Velocity). It
-keeps each player's connection open and routes them to whichever worker owns
-the region they're in, including when they cross from one worker to another.
+Where players connect. It keeps each player's connection open the whole time and passes it on to whichever worker
+runs the land they're on, so crossing a border or a worker's crash never shows a loading screen. It's made from
+scratch, instead of using Velocity.
+
+It works, on one computer. To try it, see the [cluster test](../experiments/cluster-test).
+
+| Class | What it does |
+|---|---|
+| `Gateway` | The program: `Gateway <port> <file with the secret>` |
+| `Player` | One player: logging in, moving to another worker, and going on after a crash |
+| `Cluster` | Who's there and who runs which land, from the master. Also the player list |
+| `Account` | Asks Mojang about the account, and vouches for the player to the workers |
+| `Net`, `Json` | Minecraft's packets with encryption and compression, and a small JSON reader |
+
+## How a player moves
+
+1. The old worker says the player is going, and sends their data to the new one.
+2. The gateway joins the new worker in the background. The old one still runs the player.
+3. The old worker stops the player and sends the final state. From here nothing can be lost or doubled.
+4. The new worker takes over, and the gateway switches at exactly that point: old mobs out, new chunks in.
+
+After a crash there's no old worker, so the new one starts from what was saved last, at the spot where the gateway
+last saw the player.
+
+The workers only let players in that the gateway vouches for. It uses Velocity's way of doing that, because Paper
+has it built in. The secret for it is in a file. Whoever has that file can join as anyone.
+
+## Not done yet
+
+- **Only one gateway.** If it crashes, its players are disconnected.
+- Protection against floods of connections, and letting players in only while the master runs.
+- Minecraft's packet numbers are in `Player`, for 1.21.11. A new Minecraft version needs new ones.
+- Chat isn't signed, so Minecraft calls it "not secure".

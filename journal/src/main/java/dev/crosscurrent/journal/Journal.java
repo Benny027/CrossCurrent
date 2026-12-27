@@ -2,6 +2,7 @@ package dev.crosscurrent.journal;
 
 import dev.crosscurrent.core.ChunkPos;
 import dev.crosscurrent.core.Lease;
+import dev.crosscurrent.core.Region;
 import dev.crosscurrent.core.SaveGuard;
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -188,6 +189,11 @@ public final class Journal implements AutoCloseable {
             guard.seal(version);
             return null;
         });
+    }
+
+    /** True once the last owner of every chunk in the region has sealed it, so nothing is still on its way. */
+    public CompletableFuture<Boolean> isSealed(Region region) {
+        return submit(() -> guard.isSealed(region));
     }
 
     /** The newest save of a chunk, from the journal or the world files. Empty if there is none. */

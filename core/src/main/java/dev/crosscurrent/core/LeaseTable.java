@@ -90,6 +90,15 @@ public final class LeaseTable {
         return add(new Lease(nextVersion++, region, worker), now);
     }
 
+    /** Puts a lease back after the master restarted. Its worker may still run it, so it gets the full time to renew. */
+    public void restore(Lease lease, long now) {
+        if (lease.version() >= nextVersion) throw new IllegalArgumentException(lease + " is newer than the next version");
+        for (Entry e : entries.values()) {
+            if (e.lease.region().overlaps(lease.region())) throw new IllegalArgumentException(lease + " overlaps " + e.lease);
+        }
+        add(lease, now);
+    }
+
     /**
      * Renews each lease on its own and returns the ones that worked. The others aren't the worker's
      * anymore. A renewed lease keeps its version.
@@ -179,6 +188,11 @@ public final class LeaseTable {
         if (p == null || p.committed()) return false;
         drop(p);
         return true;
+    }
+
+    /** Changes that will surely happen, but not yet. */
+    public List<Change> committed() {
+        return changes.values().stream().filter(Pending::committed).map(p -> p.change).toList();
     }
 
     /** Does everything that's due. Call it many times a second. */

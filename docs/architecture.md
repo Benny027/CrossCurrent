@@ -429,6 +429,11 @@ Commands have to reach every server that needs them to work properly.
 
 ## Crossing a border (Proposed)
 
+> **Built:** crossing works between real Paper workers on one computer, for players, mobs, items, building, water and
+> redstone. See the [cluster test](../experiments/cluster-test) for what was tested, and the
+> [worker](../platforms/paper) for what still works differently. It's a plugin, not a fork. Workers give mobs numbers
+> that never overlap, so the gateway doesn't translate anything.
+
 > **Tested:** a throwaway gateway moved a real Minecraft client between two Paper servers with no loading
 > screen. See the [gateway switch test](../experiments/gateway-switch) for the results and what they
 > change in this plan.
@@ -635,7 +640,8 @@ has a lease for.
 **What players see there (Proposed):** the last saved version of the land. The
 nearest worker loads it from the journal as a read-only view, like the strip
 along its borders, and runs the player meanwhile. Chunks that were never saved
-can't be shown, so players stop at their edge.
+can't be shown, so players stop at their edge. This is built and works in the
+[cluster test](../experiments/cluster-test).
 
 **Gateway crash (Decided):** with several gateways, only the players on the
 dead gateway are disconnected; they rejoin through another one.

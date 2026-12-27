@@ -3,7 +3,7 @@
 **Dynamic multi-server scaling for Minecraft.** One world, running across multiple machines.
 
 > [!WARNING]
-> **Early work in progress.** The first piece you can try is the **[beta GUI](https://github.com/Benny027/CrossCurrent/releases)**, which runs on made-up data. The server software is still being designed, so there is nothing to run a Minecraft server with yet.
+> **Early work in progress.** Not for a real server yet. You can try the **[beta GUI](https://github.com/Benny027/CrossCurrent/releases)**, which runs on made-up data, or build the **[cluster test](experiments/cluster-test)**: a master, two Paper workers and a gateway that run one world, all on one computer.
 
 [Download the beta GUI](https://github.com/Benny027/CrossCurrent/releases) · [Website](https://benny027.github.io/CrossCurrent/) · [Architecture](docs/architecture.md) · [FAQ](https://benny027.github.io/CrossCurrent/faq.html) · [Contact the dev](https://github.com/Benny027/CrossCurrent/issues/new)
 
@@ -58,12 +58,13 @@ For a sample setup, see the [8-machine example](docs/architecture.md#example-dep
 ## Roadmap
 
 - [ ] **Architecture** (in progress)
-- [ ] Core and protocol (in progress: the region and lease rules in `core/`)
-- [ ] Master
-- [ ] Chunk journal (in progress: saving and compacting work, not over the network yet)
-- [ ] Paper worker
-- [ ] Gateway
-- [ ] Border crossing
+- [ ] Core and protocol (work on one computer, no encryption yet)
+- [ ] Master (works, but doesn't react to load yet)
+- [ ] Chunk journal (works, no second copy yet)
+- [ ] Paper worker (works as a plugin, overworld only)
+- [ ] Gateway (works, only one)
+- [ ] Border crossing (works, with [some limits](platforms/paper#different-from-a-normal-server))
+- [ ] Running on more than one computer
 - [ ] GUI and console (the GUI is in beta)
 - [ ] Later: built-in backups, very large servers, more loaders, Bedrock
 
@@ -79,9 +80,7 @@ For a sample setup, see the [8-machine example](docs/architecture.md#example-dep
 | `platforms/paper/` | The PaperMC worker |
 | `gui/` | The master GUI, in beta, and a temporary simulator that feeds it |
 | `docs/` | Design docs and diagrams |
-| `experiments/` | Throwaway tests, like [switching servers with no loading screen](experiments/gateway-switch) |
-
-Apart from `gui/`, `core/`, `journal/` and `experiments/`, the code folders only hold short descriptions for now.
+| `experiments/` | Tests. The [cluster test](experiments/cluster-test) runs everything together |
 
 ## Contributing
 

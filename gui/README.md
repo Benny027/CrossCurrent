@@ -12,7 +12,7 @@ The beta of the CrossCurrent master GUI, for server owners, and a temporary simu
 
 In the simulator, every number has a slider, a box to type in and an Auto switch. Moving a slider turns Auto off for that number. Typed numbers can go far past the end of the slider (up to 100,000 leases or players). On Auto there are 10 leases for every worker, plus one for every 10 players. Regions are 4 to 32 chunks on each side and some players are busier than others, so workers with the same load have different numbers of leases and players. Players are the main load: about 125 keep one worker busy, so 25,000 need about 200 workers. The top of the window says how many are needed. Load belongs to the leases, so when a busy worker hands leases to the others, their load goes up. The Load slider sets how much load starts on a worker, and the heading shows what it runs at now. Any overloaded worker hands leases, and the players in them, to workers that are less busy. If they are all busy, everyone slows down, and adding workers fixes it: type how many you want (up to 10,000). At 200 ms or more it freezes: no replies, the watchdog triggers at 10 seconds, and it restarts. Switch Leases off Auto to stop a worker from handing them away. Turn off moves everything to the other workers first, and Fail pulls the plug like a crash. Whichever way a worker goes, the others end up as busy as if it was removed: its share of the leases and any load its slider added go away with it. Players always move to the others.
 
-There is no real master to connect to yet. The simulator follows the rules in [the architecture doc](../docs/architecture.md).
+The simulator follows the rules in [the architecture doc](../docs/architecture.md). The GUI also works with the real [master](../master), without any changes: try the [cluster test](../experiments/cluster-test).
 
 ## Run them from the code
 
@@ -42,7 +42,7 @@ All in `src/main/java/dev/crosscurrent/`:
 | The simulator's window | `sim/ControlWindow.java` |
 | Fake numbers, commands and presets | `sim/SimulatedCluster.java` |
 
-`gui` never uses anything from `sim`, so the whole `sim` folder can be deleted once the master exists.
+`gui` never uses anything from `sim`, so the whole `sim` folder can be deleted once nobody needs it anymore.
 
 ## Commands
 
@@ -58,7 +58,7 @@ Type `/` in the box at the bottom to see them. Short words work as long as it's 
 | `/workers list`, `drain`, `resume` | See the workers, empty one, or let it take regions again |
 | `/region info`, `move` | Look at a region, or move it to another worker |
 
-These are examples until the real list is decided, and the simulator only pretends to do them.
+These are examples until the real list is decided, and the simulator only pretends to do them. The real master has `/help`, all of the `/workers` and `/region` ones, and `/machine shutdown`.
 
 ## Sounds and flashes
 
@@ -82,8 +82,8 @@ The GUI works all of this out itself from the data, so the master doesn't have t
 
 Both window titles show the version. Raise `NUMBER` in `link/Version.java` every time a new version goes out. Then add a line to the [timeline](timeline), which shows every version so far.
 
-## Connecting the real master later
+## The real master
 
-The master sends the same snapshots the simulator does, and the GUI shows them. The list of commands comes from the master too.
+The master sends the same snapshots the simulator does, and the GUI shows them. The list of commands comes from the master too. Don't run the simulator and the master at the same time, because they use the same port.
 
 Still to do: the connection only works on one computer and has no login or encryption. The design requires both before the GUI connects over a network. The commands are examples until the real list is decided, and the design calls for Brigadier to handle them.
