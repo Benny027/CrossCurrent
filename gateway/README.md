@@ -4,11 +4,11 @@ Where players connect. It keeps each player's connection open the whole time and
 runs the land they're on, so crossing a border or a worker's crash never shows a loading screen. It's made from
 scratch, instead of using Velocity.
 
-It works, on one computer. To try it, see the [cluster test](../experiments/cluster-test).
+It works, on one computer. It's part of `crosscurrent.jar`, see [program](../program).
 
 | Class | What it does |
 |---|---|
-| `Gateway` | The program: `Gateway <port> <file with the secret>` |
+| `Gateway` | Listens for players. [program](../program) starts it |
 | `Player` | One player: logging in, moving to another worker, and going on after a crash |
 | `Cluster` | Who's there and who runs which land, from the master. Also the player list |
 | `Account` | Asks Mojang about the account, and vouches for the player to the workers |

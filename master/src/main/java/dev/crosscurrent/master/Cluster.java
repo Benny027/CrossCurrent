@@ -51,6 +51,8 @@ final class Cluster {
     /** A worker that was silent for this long gets nothing new. */
     private static final long QUIET = 3_000;
     private static final long LAST_PLAYERS = 10_000;
+    /** Workers renew every second, so a lease with less time left than this isn't being renewed anymore. */
+    private static final long ENDING = 1_000;
 
     static final class Worker {
         final String name;
@@ -210,13 +212,19 @@ final class Cluster {
         Comparator<Region> order = Comparator.comparingInt(Region::minX).thenComparingInt(Region::minZ);
         List<Worker> able = able(now);
         if (able.isEmpty()) return false;
+        // Land that ends together is given out together. Otherwise the rest still counts for its old owner.
+        if (table.anyEndsBy(now + ENDING)) return false;
         int share = Math.ceilDiv(table.leases().size() + never.size(), able.size());
         if (now >= gatherUntil) {
             never.sort(order);
             for (Region r : never) given.add(table.grant(r, pick(r, able, share), now));
         }
         for (Lease l : table.leases().stream().sorted(Comparator.comparing(Lease::region, order)).toList()) {
-            if (expired.remove(l.version())) given.add(table.reassign(l.version(), pick(l.region(), able, share), now));
+            if (!expired.contains(l.version())) continue;
+            // Picked while it still counts as expired. Otherwise it would count for its old owner.
+            String to = pick(l.region(), able, share);
+            expired.remove(l.version());
+            given.add(table.reassign(l.version(), to, now));
         }
         if (given.isEmpty()) return false;
         save(); // Before anyone hears about the new versions.

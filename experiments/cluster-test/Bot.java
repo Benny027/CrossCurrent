@@ -1,12 +1,14 @@
 package dev.crosscurrent.gateway;
 
 import com.sun.net.httpserver.HttpServer;
+import dev.crosscurrent.protocol.Address;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.KeyFactory;
 import java.security.SecureRandom;
@@ -85,7 +87,8 @@ final class Bot implements AutoCloseable {
         mojang.start();
         Thread.ofPlatform().daemon().start(() -> {
             try {
-                Gateway.run("gateway-bots", PORT, Path.of("run/forwarding.txt"), "http://127.0.0.1:" + mojang.getAddress().getPort());
+                Gateway.run("gateway-bots", new Address("127.0.0.1", PORT), new Address("127.0.0.1", 25600), new Address("127.0.0.1", 25601),
+                        Files.readString(Path.of("run/forwarding.txt")).strip(), "http://127.0.0.1:" + mojang.getAddress().getPort());
             } catch (IOException e) {
                 e.printStackTrace();
                 System.exit(1);

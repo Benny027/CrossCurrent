@@ -194,6 +194,35 @@ class ClusterTest {
         assertTrue(triggers.isEmpty());
     }
 
+    /** However the land was shared before, after everything was off the border is one straight line again. */
+    @Test
+    void aFullRestartNeverMakesAPatchwork() {
+        for (int before = 0; before < 6_561; before += before < 256 ? 1 : 23) {
+            // The first 256 only had two workers. The rest also had a third one that doesn't come back.
+            int base = before < 256 ? 2 : 3;
+            for (int[] late : new int[][] {{2_000, 2_200}, {9_700, 10_400}, {12_000, 11_500}, {9_000, 25_000}}) {
+                List<Lease> leases = new ArrayList<>();
+                for (int i = 0, left = before; i < REGIONS.size(); i++, left /= base) {
+                    leases.add(new Lease(100 + i, REGIONS.get(i), List.of("worker-a", "worker-b", "worker-c").get(left % base)));
+                }
+                saved = new State(200, List.of("worker-a", "worker-b", "worker-c"), leases);
+                workers.clear();
+                startMaster();
+                String first = late[0] < late[1] ? "worker-a" : "worker-b";
+                run(Math.min(late[0], late[1]));
+                join(first);
+                run(Math.abs(late[0] - late[1]));
+                join(first.equals("worker-a") ? "worker-b" : "worker-a");
+                run(20_000);
+                String what = "Shared like " + before + " before, joined after " + Arrays.toString(late) + ", now " + map.leases();
+                assertEquals(4, runs("worker-a"), what);
+                assertEquals(4, runs("worker-b"), what);
+                String west = map.leases().stream().filter(l -> l.region().maxX() < 0).map(Lease::worker).distinct().reduce("", String::concat);
+                assertTrue(west.equals("worker-a") || west.equals("worker-b"), what);
+            }
+        }
+    }
+
     @Test
     void commands() {
         startMaster();

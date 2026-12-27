@@ -9,6 +9,7 @@ a change to a message changes all of them at once.
 | `Codec` | Turns them into bytes and back. A new message only has to be added to `Message` |
 | `Link` | One connection. Both sides can send messages and ask questions |
 | `Links` | Listens for connections, or keeps trying until the other side is there |
+| `Address` | Where a part can be reached, from the settings. Refuses everything but this computer |
 | `Vitals` | CPU, memory, disk and network of a program, for the GUI |
 
 Both sides compare a number made from all the messages when they connect. If one of them has an older version, they

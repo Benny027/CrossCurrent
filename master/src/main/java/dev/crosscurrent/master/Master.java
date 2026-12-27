@@ -1,7 +1,6 @@
 package dev.crosscurrent.master;
 
 import dev.crosscurrent.core.Change;
-import dev.crosscurrent.core.Dimension;
 import dev.crosscurrent.core.Lease;
 import dev.crosscurrent.core.LeaseSettings;
 import dev.crosscurrent.core.Region;
@@ -39,7 +38,6 @@ import java.util.concurrent.TimeUnit;
  * coordinates. Players, chunks and block changes never go through it.
  */
 public final class Master implements Closeable {
-    public static final int PORT = 25600;
     private static final int TICK_MILLIS = 20;
     private static final int HISTORY = 40;
     private static final int MAX_LOG = 500;
@@ -286,7 +284,8 @@ public final class Master implements Closeable {
                 m.megabits, m.history[0].clone(), m.history[1].clone(), m.history[2].clone(), m.history[3].clone());
     }
 
-    void execute(String typed) {
+    /** A command, the way it's typed in the GUI. */
+    public void execute(String typed) {
         thread.execute(() -> guard(() -> command(typed.strip())));
     }
 
@@ -333,7 +332,7 @@ public final class Master implements Closeable {
     }
 
     /** Cuts an area into equal regions, as far as it goes. */
-    static List<Region> cut(Region area, int sizeX, int sizeZ) {
+    public static List<Region> cut(Region area, int sizeX, int sizeZ) {
         List<Region> regions = new ArrayList<>();
         for (int x = area.minX(); x <= area.maxX(); x += sizeX) {
             for (int z = area.minZ(); z <= area.maxZ(); z += sizeZ) {
@@ -341,17 +340,5 @@ public final class Master implements Closeable {
             }
         }
         return regions;
-    }
-
-    /** state file, then the area in chunks (x1 z1 x2 z2), then the size of a region (x z). */
-    public static void main(String[] args) throws IOException {
-        int[] n = java.util.Arrays.stream(args).skip(1).mapToInt(Integer::parseInt).toArray();
-        Region area = Region.between(Dimension.OVERWORLD, n[0], n[1], n[2], n[3]);
-        new Master(Path.of(args[0]), area, cut(area, n[4], n[5]), PORT, Wire.PORT);
-        try {
-            Thread.currentThread().join(); // The work happens on other threads.
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
     }
 }

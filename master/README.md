@@ -3,11 +3,11 @@
 Decides which worker runs which land. Players, chunks and block changes never go through it, so the game goes on
 while it's gone.
 
-It works, on one computer. To try it, see the [cluster test](../experiments/cluster-test).
+It works, on one computer. It's part of `crosscurrent.jar`, see [program](../program).
 
 | Class | What it does |
 |---|---|
-| `Master` | The program: connections, the clock, the disk and the commands |
+| `Master` | Connections, the clock, the disk and the commands. [program](../program) starts it |
 | `Cluster` | Every decision: who gets which land, moves, and the watchdog. Tests can run it without a network |
 | `State` | What it has to remember when it restarts |
 | `GuiServer` | Sends real numbers to the [GUI](../gui), the same way the simulator does |
@@ -15,12 +15,13 @@ It works, on one computer. To try it, see the [cluster test](../experiments/clus
 ## What it does
 
 - **Gives every region to a worker** for 10 seconds at a time. Workers ask for more time every second.
-- **Spreads the land** when a worker joins, comes back or is resumed. Regions next to each other stay together.
+- **Spreads the land** when a worker joins, comes back or is resumed. Regions next to each other stay together, also
+  after everything was off.
 - **Watches for crashes.** When a worker hasn't answered for 10 seconds, its land goes to the others.
 - **Moves land safely.** The new worker loads it first. If anyone isn't ready in time, nothing changes.
 - **Remembers who has what** in a file, so a restart changes nothing.
 
-## Commands, in the GUI
+## Commands, in the GUI or typed into the program
 
 | Command | What it does |
 |---|---|

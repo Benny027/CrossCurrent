@@ -114,6 +114,11 @@ public final class LeaseTable {
         return renewed;
     }
 
+    /** Whether any lease runs out by then if nobody renews it. */
+    public boolean anyEndsBy(long time) {
+        return entries.values().stream().anyMatch(e -> !e.expired && e.expiresAt <= time);
+    }
+
     /** Takes a region out of the table. Only for when its worker has saved it and stopped running it. */
     public void release(long version) {
         Entry e = entry(version);

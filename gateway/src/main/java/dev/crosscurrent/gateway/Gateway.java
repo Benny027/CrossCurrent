@@ -1,12 +1,11 @@
 package dev.crosscurrent.gateway;
 
+import dev.crosscurrent.protocol.Address;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 
 /**
  * Where players connect. Their connection stays here the whole time, whichever worker runs them.
@@ -25,18 +24,17 @@ public final class Gateway {
         this.sessionServer = sessionServer;
     }
 
-    /** Port and the file with the secret. */
-    public static void main(String[] args) throws IOException {
-        run("gateway", Integer.parseInt(args[0]), Path.of(args[1]), Account.MOJANG);
+    /** Doesn't return. Players is where they connect. */
+    public static void run(Address players, Address master, Address storage, String secret) throws IOException {
+        run("gateway", players, master, storage, secret, Account.MOJANG);
     }
 
-    /** Doesn't return. Tests use their own login server here. The program itself only ever asks Mojang. */
-    static void run(String name, int port, Path secretFile, String sessionServer) throws IOException {
-        byte[] secret = Files.readString(secretFile).strip().getBytes(StandardCharsets.UTF_8);
-        if (secret.length < 32) throw new IOException("The secret in " + secretFile + " is too short");
-        Gateway gateway = new Gateway(new Cluster(name, 25600, 25601), secret, sessionServer);
-        try (ServerSocket listener = new ServerSocket(port, 50, InetAddress.getLoopbackAddress())) {
-            System.out.println("Gateway ready on port " + port);
+    /** Tests use their own login server here. The program itself only ever asks Mojang. */
+    static void run(String name, Address players, Address master, Address storage, String secret, String sessionServer) throws IOException {
+        if (secret.length() < 32) throw new IllegalArgumentException("The secret is too short");
+        try (ServerSocket listener = new ServerSocket(players.port(), 50, InetAddress.getLoopbackAddress())) {
+            Gateway gateway = new Gateway(new Cluster(name, master, storage), secret.getBytes(StandardCharsets.UTF_8), sessionServer);
+            System.out.println("Gateway ready on port " + players.port());
             while (true) {
                 Socket socket = listener.accept();
                 Thread.ofVirtual().start(() -> {

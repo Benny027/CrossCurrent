@@ -4,3 +4,4 @@ main: dev.crosscurrent.paper.WorkerPlugin
 description: Makes this server one worker of a CrossCurrent cluster
 api-version: '1.21.11'
 load: STARTUP
+bootstrapper: dev.crosscurrent.paper.WorkerSetup

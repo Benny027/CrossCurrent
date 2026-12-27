@@ -3,7 +3,7 @@
 The Paper worker: a plugin that makes a normal Paper 1.21.11 server run only its part of the world. The rest it can
 see, but not change by itself.
 
-It works, on one computer. To try it, see the [cluster test](../../experiments/cluster-test).
+It works, on one computer. [`crosscurrent.jar`](../../program) puts it in the workers' `plugins` folders by itself.
 
 > [!IMPORTANT]
 > **It's a plugin for now, not a Paper fork like the design says.** That was much quicker to build, and it already does
@@ -12,6 +12,8 @@ It works, on one computer. To try it, see the [cluster test](../../experiments/c
 
 | Class | What it does |
 |---|---|
+| `WorkerSetup` | Runs before Paper reads its settings and world, and makes both right for a worker |
+| `WorkerSettings` | What's in `plugins/CrossCurrent/config.yml` |
 | `Worker` | Connections to the master, the storage and the other workers |
 | `Land` | Which chunks run here, which are only shown, and saving them |
 | `Mobs` | Mobs, items and other entities. Each runs on one worker, and the others show a copy |
@@ -51,5 +53,4 @@ It works, on one computer. To try it, see the [cluster test](../../experiments/c
 ## Build
 
 It's only part of the build when the [cluster test](../../experiments/cluster-test) was started once, because it needs
-Paper's files from there. Then `./gradlew :platforms:paper:jar` in the main folder makes
-`build/libs/crosscurrent-worker.jar`.
+Paper's files from there. Then `./gradlew jars` in the main folder makes `jars/crosscurrent.jar`, with the plugin in it.

@@ -7,15 +7,19 @@ and the GUI. You join one normal Minecraft address and walk through one world th
 > **Only for one computer.** The machines don't check who they're talking to yet, and nothing between them is
 > encrypted. Everything only accepts connections from the same computer. Keep it that way.
 
+This is for working on CrossCurrent. It builds everything from the code first, and can run the tests. To only play with it,
+use [the one jar](../../program), which does the same in any folder.
+
 ## Try it
 
-You need macOS or Linux, Java 21 and Python 3. The [gateway test](../gateway-switch) has to be set up, because its
-Paper server and world are copied from there. All of it goes in `run/`, which isn't in git.
+You need macOS or Linux, the [Java 21 JDK](https://adoptium.net/temurin/releases/?version=21), about 5 GB of free
+memory, and Minecraft 1.21.11. Everything else is set up for you, in `run/`, which isn't in git.
 
 1. Open Terminal and go to this folder. Type `cd ` with a space, drag the `cluster-test` folder into the window,
    and press Enter.
-2. `./test.sh start` builds and starts everything. It's done when it says **Ready**, after about 15 seconds (longer
-   the first time).
+2. `./test.sh start` sets up, builds and starts everything. The first time, it asks if you agree to
+   [Minecraft's EULA](https://aka.ms/MinecraftEULA), downloads [Paper](https://papermc.io) and makes the world. That
+   takes a few minutes. Later it takes about 15 seconds. It's done when it says **Ready**.
 3. Open a second Terminal window and go to the folder again. `./test.sh gui` opens the GUI. **It has flashing lights
    and a loud alarm** when a worker crashes. Both have a switch at the top.
 4. Join `localhost` with Minecraft **1.21.11** and your normal account.
@@ -37,10 +41,11 @@ Which worker has which side can change after a restart. The GUI shows it, and so
 To run a command as the server, for example to become an operator:
 `./test.sh tell worker-a "op YourName"`. Do it for `worker-b` too, because each worker has its own list.
 
-If something doesn't start, `./test.sh status` shows what runs, and `run/<part>.txt` is what each part said.
+If something doesn't start, `./test.sh status` shows what runs, and `run/<part>.txt` is what each part said. If the
+setup stops halfway, run `./test.sh start` again. It goes on with what's missing.
 
-To start over with a fresh world, stop everything and delete `run/storage` and `run/master.state`. **That deletes
-everything you built here.**
+To start over with a fresh world, stop everything and delete `run/storage` and `run/master.state`. The next start makes
+a new one. **That deletes everything you built here.**
 
 ## What's running
 
@@ -71,17 +76,21 @@ All 14 tests take about 6 minutes.
 | `gui` | Everything the GUI shows, and its commands | Works |
 | `moves` | 160 blocks placed while the land moves 4 times | 53 to 55 refused during the moves, 0 lost |
 | `crash` | A worker is killed | Its player goes on after about 1 second. The land is run again after about 10 seconds |
-| `loss` | 75 blocks placed nonstop, then a crash | The last 0.1 to 0.9 seconds of building are lost. It depends on when it was saved last |
+| `loss` | 75 blocks placed nonstop, then a crash | Up to the last 0.9 seconds of building are lost. It depends on when it was saved last |
 | `freeze` | A worker hangs, and wakes up later | Its player goes on after about 10 seconds. The old worker can't break anything when it wakes up |
 | `restarts` | The master and the storage crash and come back | Players can go on building, nothing is lost |
 | `cheat` | Joining without the account, and going around the gateway | All refused |
 | `storm` | 6 players build while workers crash 3 times | Six different storms, 18 crashes: 5 of 291 blocks were lost, all placed less than 0.8 seconds before a crash. Nobody was disconnected |
 
-In the last full run there were 61 switches between workers. Getting ready took 0.6 seconds on average, in the
-background. The switch itself took 30 ms on average and 93 ms at most.
+In the last full run, on a new world, there were 55 switches between workers, which took 32 ms on average and 79 ms at
+most. Getting ready happens in the background before that.
 
 A real player with a normal account and client joined too, and crossed between the workers in 20 to 35 ms. The real GUI
 showed them switching. They stayed connected when their worker was killed, and the land ran again after 10 seconds.
+
+Setting everything up in an empty folder took 74 seconds, with Gradle already there. All tests passed on that new world
+too. Two restarts from a patchwork of land, one of them with a third worker that didn't come back, both put the border
+back at x = 0.
 
 **Good to know**
 
@@ -90,20 +99,17 @@ showed them switching. They stayed connected when their worker was killed, and t
 - **A worker that comes back within 10 seconds of its crash** makes the land wait about 5 seconds longer. The storage
   waits for its last save, because it can't tell yet that it's a new start.
 
-**Known bug:** after a restart, the master can hand out the land in a patchwork. Then the border isn't only at x = 0, even
-though `./test.sh start` says so. Nothing that was built is lost. The GUI shows who really has what.
-
 **Not tested**
 
 - Moving land while a real player is on it. Only the pretend players did that.
 - More than one computer, a slow network, and more than 6 players.
 - Really cutting the power, and running it for hours.
+- The setup on Linux, or on a computer that never had Gradle or Java before.
 
 ## Files
 
 | File | What it is |
 |---|---|
-| `test.sh` | Starts, stops and crashes the parts, and runs the tests |
-| `setup.py` | Makes the folders for the workers and the storage in `run/` |
+| `test.sh` | Builds everything, starts, stops and crashes the parts, and runs the tests |
 | `Bot.java` | A pretend player that notices everything a real one would, and a gateway with a pretend Mojang for it |
 | `Tests.java` | All the tests. `./test.sh check` runs them all, `./test.sh check crash` only one |

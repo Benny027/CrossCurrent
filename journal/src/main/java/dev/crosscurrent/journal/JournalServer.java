@@ -2,6 +2,7 @@ package dev.crosscurrent.journal;
 
 import dev.crosscurrent.core.Lease;
 import dev.crosscurrent.core.Region;
+import dev.crosscurrent.protocol.Address;
 import dev.crosscurrent.protocol.Link;
 import dev.crosscurrent.protocol.Links;
 import dev.crosscurrent.protocol.Message;
@@ -9,6 +10,8 @@ import dev.crosscurrent.protocol.Vitals;
 import java.io.Closeable;
 import java.io.IOException;
 import java.net.ServerSocket;
+import java.nio.ByteBuffer;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalTime;
 import java.time.temporal.ChronoUnit;
@@ -17,6 +20,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
@@ -27,9 +31,12 @@ import java.util.concurrent.TimeUnit;
 public final class JournalServer implements Link.Handler, Closeable {
     private static final long COMPACT_EVERY_SECONDS = 30;
     private static final long CHECK_SEAL_MILLIS = 5;
+    private static final int LAST_SAVES_SECONDS = 30;
     /** Someone who's gone for this long has crashed, and isn't only connecting again. */
     private static final long GONE_NANOS = 1_000_000_000;
 
+    private final String name;
+    private final Path world;
     private final Journal journal;
     private final Players players;
     private final Set<Link> links = ConcurrentHashMap.newKeySet();
@@ -48,22 +55,24 @@ public final class JournalServer implements Link.Handler, Closeable {
         thread.setDaemon(true);
         return thread;
     });
-    private final ServerSocket server;
+    private final ServerSocket listener;
     private volatile boolean closed;
 
-    /** World is a server folder with a normal Paper world in it. */
-    public JournalServer(Path folder, Path world, String name, int port) throws IOException {
-        journal = new Journal(folder, WorldFiles.paper(world, "world"));
-        players = new Players(world.resolve("world"), folder);
+    /** Server is a folder with a normal Paper world in it. */
+    public JournalServer(Path folder, Path server, String name, int port) throws IOException {
+        this.name = name;
+        world = server.resolve("world");
+        journal = new Journal(folder, WorldFiles.paper(server, "world"));
+        players = new Players(world, folder);
         Journal.Recovery r = journal.recovery();
         log("Opened the journal: " + r.savedChunks() + " saves waiting to be compacted" + (r.cutOff().isEmpty() ? "" : ", one unfinished save was cut off"));
         disk.scheduleWithFixedDelay(this::compact, COMPACT_EVERY_SECONDS, COMPACT_EVERY_SECONDS, TimeUnit.SECONDS);
-        server = Links.listen(port, () -> Links.me("storage", name, port, 0), this, links::add);
+        listener = Links.listen(port, () -> Links.me("storage", name, port, 0), this, links::add);
     }
 
     /** Which port it listens on. */
     public int port() {
-        return server.getLocalPort();
+        return listener.getLocalPort();
     }
 
     /** Moves all saves into the world files. */
@@ -103,11 +112,22 @@ public final class JournalServer implements Link.Handler, Closeable {
                 open.remove(s.version());
                 return new Message.Answer(true);
             });
+            case Message.LoadWorld w -> onDisk(() -> new Message.World(Files.readAllBytes(world.resolve("level.dat")), worldId()));
             case Message.LoadPlayer l -> inOrder(() -> players.load(l.player()));
             case Message.ClaimPlayer c -> inOrder(() -> new Message.Claimed(players.claim(c.player())));
             case Message.SavePlayer s -> inOrder(() -> new Message.Answer(players.save(s.player(), s.turn(), s.spot(), s.data())));
             default -> Link.Handler.super.asked(link, question);
         };
+    }
+
+    /** Paper gives every world one. A world from somewhere else gets it here, in the same format. */
+    private synchronized byte[] worldId() throws IOException {
+        Path file = world.resolve("uid.dat");
+        if (!Files.exists(file)) {
+            UUID id = UUID.randomUUID();
+            Disk.replace(file, ByteBuffer.allocate(16).putLong(id.getMostSignificantBits()).putLong(id.getLeastSignificantBits()).flip());
+        }
+        return Files.readAllBytes(file);
     }
 
     @Override
@@ -182,7 +202,7 @@ public final class JournalServer implements Link.Handler, Closeable {
     @Override
     public void close() throws IOException {
         closed = true;
-        server.close();
+        listener.close();
         links.forEach(Link::close);
         disk.shutdown();
         playerFiles.shutdown();
@@ -194,27 +214,32 @@ public final class JournalServer implements Link.Handler, Closeable {
         journal.close();
     }
 
-    /** journal folder, server folder with the world, name, port, and the master's port. */
-    public static void main(String[] args) throws IOException {
-        String name = args[2];
-        int port = Integer.parseInt(args[3]);
-        JournalServer server = new JournalServer(Path.of(args[0]), Path.of(args[1]), name, port);
-        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-            try {
-                server.compact(); // So the world folder has everything, for backups and other tools.
-                server.close();
-                log("Closed the journal");
-            } catch (IOException e) {
-                log("Closing failed: " + e);
-            }
-        }));
-        Links.keepConnected("127.0.0.1", Integer.parseInt(args[4]), () -> Links.me("storage", name, port, 0), (link, message) -> {}, link -> server.report(link), () -> true);
-        log("Storage ready on port " + port);
+    /** Tells the master how it's going, for the GUI. */
+    public void reportTo(Address master) {
+        Links.keepConnected(master.host(), master.port(), () -> Links.me("storage", name, port(), 0), (link, message) -> {}, this::report, () -> !closed);
+    }
+
+    /**
+     * For when the program stops. If everything is turned off at once, the workers still have to save, so it waits for
+     * them. Then it moves everything into the world folder, for backups and other tools.
+     */
+    public void finish() {
         try {
-            Thread.currentThread().join(); // The work happens on other threads.
+            List<String> workers = connectedWorkers();
+            if (!workers.isEmpty()) log("Waiting for the last saves of " + String.join(" and ", workers));
+            for (int i = 0; i < LAST_SAVES_SECONDS * 10 && !connectedWorkers().isEmpty(); i++) Thread.sleep(100);
+            compact();
+            close();
+            log("Closed the journal");
+        } catch (IOException e) {
+            log("Closing failed: " + e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
+    }
+
+    private List<String> connectedWorkers() {
+        return links.stream().map(Link::other).filter(o -> o.role().equals("worker")).map(Message.Hello::name).sorted().toList();
     }
 
     private void report(Link master) {

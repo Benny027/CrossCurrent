@@ -26,8 +26,11 @@ class LeaseTableTest {
     void eachLeaseExpiresOnItsOwn() {
         Lease first = table.grant(HOME, "a", 0);
         Lease second = table.grant(Region.between(Dimension.NETHER, 0, 0, 15, 15), "a", 0);
+        assertFalse(table.anyEndsBy(10_099));
+        assertTrue(table.anyEndsBy(10_100));
         table.renew("a", List.of(second.version()), 5000);
         assertEquals(List.of(first), table.advance(10_100).expired());
+        assertFalse(table.anyEndsBy(15_099)); // The first one ended already, so it no longer counts.
         assertTrue(table.renew("a", List.of(first.version()), 10_101).isEmpty());
         assertTrue(table.ownerOf(new ChunkPos(Dimension.OVERWORLD, 3, 3)).isEmpty());
 

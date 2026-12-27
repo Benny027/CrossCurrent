@@ -3,7 +3,7 @@
 **Dynamic multi-server scaling for Minecraft.** One world, running across multiple machines.
 
 > [!WARNING]
-> **Early work in progress.** Not for a real server yet. You can try the **[beta GUI](https://github.com/Benny027/CrossCurrent/releases)**, which runs on made-up data, or build the **[cluster test](experiments/cluster-test)**: a master, two Paper workers and a gateway that run one world, all on one computer.
+> **Early work in progress.** Not for a real server yet. You can try the **[beta GUI](https://github.com/Benny027/CrossCurrent/releases)**, which runs on made-up data, or build **[one jar](program)** that sets up and starts a master, two Paper workers and a gateway that run one world, all on one computer.
 
 [Download the beta GUI](https://github.com/Benny027/CrossCurrent/releases) · [Website](https://benny027.github.io/CrossCurrent/) · [Architecture](docs/architecture.md) · [FAQ](https://benny027.github.io/CrossCurrent/faq.html) · [Contact the dev](https://github.com/Benny027/CrossCurrent/issues/new)
 
@@ -77,7 +77,8 @@ For a sample setup, see the [8-machine example](docs/architecture.md#example-dep
 | `journal/` | Saves every chunk, and turns the saves into a normal Minecraft world |
 | `master/` | Assigns regions to workers based on load |
 | `gateway/` | The proxy players connect to |
-| `platforms/paper/` | The PaperMC worker |
+| `program/` | Everything in one jar that you run like a Paper server, and **how to use it** |
+| `platforms/paper/` | The PaperMC worker, a plugin |
 | `gui/` | The master GUI, in beta, and a temporary simulator that feeds it |
 | `docs/` | Design docs and diagrams |
 | `experiments/` | Tests. The [cluster test](experiments/cluster-test) runs everything together |

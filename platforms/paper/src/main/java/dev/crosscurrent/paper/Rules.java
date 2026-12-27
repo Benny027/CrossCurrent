@@ -150,6 +150,7 @@ final class Rules implements Listener {
         if (e instanceof BlockMultiPlaceEvent multi) for (BlockState s : multi.getReplacedBlockStates()) check(e, e.getPlayer(), s.getBlock(), false);
     }
 
+    @SuppressWarnings("deprecation") // isInteractable: it can be wrong for a few blocks, but nothing replaces it.
     @EventHandler(priority = EventPriority.LOWEST)
     void on(PlayerInteractEvent e) {
         Block block = e.getClickedBlock();

@@ -1,0 +1,18 @@
+# This server as one worker of CrossCurrent. Restart it after changing something.
+
+# Every worker needs its own name. Only small letters, numbers and dashes, like worker-a.
+name: ''
+
+# The text in forwarding.txt, which is next to crosscurrent.jar. Keep it to yourself, because whoever has it can
+# join as anyone.
+secret: ''
+
+# Where the other machines reach this worker, and where the gateway sends players. Players themselves join the
+# gateway instead. Two workers on one computer need different ports: 25611 and 25621, 25612 and 25622, and so on.
+# Only 127.0.0.1, this computer, works for now, because nothing between the machines is encrypted yet.
+address: 127.0.0.1:25611
+players: 127.0.0.1:25621
+
+# Where the master and the storage are. The same as in crosscurrent.properties.
+master: 127.0.0.1:25600
+storage: 127.0.0.1:25601

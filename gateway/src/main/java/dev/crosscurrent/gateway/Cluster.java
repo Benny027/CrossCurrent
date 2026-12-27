@@ -4,6 +4,7 @@ import dev.crosscurrent.core.ChunkPos;
 import dev.crosscurrent.core.Dimension;
 import dev.crosscurrent.core.Lease;
 import dev.crosscurrent.core.Region;
+import dev.crosscurrent.protocol.Address;
 import dev.crosscurrent.protocol.Link;
 import dev.crosscurrent.protocol.Links;
 import dev.crosscurrent.protocol.Message;
@@ -39,13 +40,13 @@ final class Cluster implements Link.Handler, Closeable {
     private volatile Message.RoutingMap map = new Message.RoutingMap(0, List.of(), List.of());
     private volatile boolean closed;
 
-    Cluster(String name, int masterPort, int storagePort) {
+    Cluster(String name, Address masterAddress, Address storageAddress) {
         this.name = name;
-        masterConnection = Links.keepConnected("127.0.0.1", masterPort, this::me, this, link -> {
+        masterConnection = Links.keepConnected(masterAddress.host(), masterAddress.port(), this::me, this, link -> {
             master = link;
             map = new Message.RoutingMap(0, map.leases(), map.workers()); // A new master may count from 0 again.
         }, () -> !closed);
-        storageConnection = Links.keepConnected("127.0.0.1", storagePort, this::me, (link, message) -> {}, link -> storage = link, () -> !closed);
+        storageConnection = Links.keepConnected(storageAddress.host(), storageAddress.port(), this::me, (link, message) -> {}, link -> storage = link, () -> !closed);
         timer.scheduleWithFixedDelay(this::report, 1, 1, TimeUnit.SECONDS);
     }
 

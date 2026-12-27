@@ -35,8 +35,7 @@ final class Worker implements Link.Handler {
     private final JavaPlugin plugin;
     private final MinecraftServer server = MinecraftServer.getServer();
     private final String name;
-    private final int port;
-    private final int masterPort;
+    private final WorkerSettings settings;
     private final Store store = new Store();
     private final ExecutorService background = Executors.newFixedThreadPool(4, task -> {
         Thread t = new Thread(task, "crosscurrent");
@@ -67,16 +66,15 @@ final class Worker implements Link.Handler {
     private long lastSecond;
     private volatile boolean closed;
 
-    Worker(JavaPlugin plugin, String name, int port, int storagePort, int masterPort) {
+    Worker(JavaPlugin plugin, WorkerSettings settings) {
         this.plugin = plugin;
-        this.name = name;
-        this.port = port;
-        this.masterPort = masterPort;
-        connections.add(Links.keepConnected("127.0.0.1", storagePort, this::me, (link, message) -> {}, store::connected, () -> !closed));
+        this.name = settings.name();
+        this.settings = settings;
+        connections.add(Links.keepConnected(settings.storage().host(), settings.storage().port(), this::me, (link, message) -> {}, store::connected, () -> !closed));
     }
 
     private Message.Hello me() {
-        return Links.me("worker", name, port, server.getPort());
+        return Links.me("worker", name, settings.address().port(), server.getPort());
     }
 
     /** Before any chunk is loaded. */
@@ -95,8 +93,8 @@ final class Worker implements Link.Handler {
 
     /** Once the server is up and ticking. */
     void join() throws IOException {
-        listener = Links.listen(port, this::me, this, this::opened);
-        connections.add(Links.keepConnected("127.0.0.1", masterPort, this::me, this, this::opened, () -> !closed));
+        listener = Links.listen(settings.address().port(), this::me, this, this::opened);
+        connections.add(Links.keepConnected(settings.master().host(), settings.master().port(), this::me, this, this::opened, () -> !closed));
     }
 
     void close() {

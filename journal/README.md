@@ -3,8 +3,7 @@
 The chunk journal: the official copy of the world. Every worker saves to it and loads from it, and the
 compactor turns it into a normal Minecraft world.
 
-`JournalServer` is the program for the storage machine. To see it work with real servers, try the
-[cluster test](../experiments/cluster-test).
+`JournalServer` is what runs on the storage machine. It's part of `crosscurrent.jar`, see [program](../program).
 
 | Class | What it does |
 |---|---|

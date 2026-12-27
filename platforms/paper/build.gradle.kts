@@ -8,7 +8,7 @@ repositories {
     mavenCentral()
 }
 
-// Paper unpacks itself into these folders the first time it starts, so nothing has to be downloaded for this.
+// The cluster test gets Paper and unpacks it here, so nothing has to be downloaded for this.
 val paper = rootProject.file("experiments/cluster-test/run/paper")
 
 dependencies {
