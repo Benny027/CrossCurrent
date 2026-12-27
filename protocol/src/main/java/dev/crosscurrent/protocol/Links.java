@@ -1,9 +1,11 @@
 package dev.crosscurrent.protocol;
 
+import dev.crosscurrent.secure.Address;
+import dev.crosscurrent.secure.ClusterKey;
+import dev.crosscurrent.secure.Refusals;
+import dev.crosscurrent.secure.SecureConnection;
 import java.io.Closeable;
 import java.io.IOException;
-import java.net.InetAddress;
-import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.util.function.BooleanSupplier;
@@ -16,25 +18,34 @@ public final class Links {
 
     private Links() {}
 
+    /** Where to say what goes wrong. */
+    public static volatile Consumer<String> log = System.err::println;
+
     /** Who I am, for Hello. */
-    public static Message.Hello me(String role, String name, int port, int gamePort) {
-        return new Message.Hello(Codec.FORMAT, role, name, "127.0.0.1", port, gamePort);
+    public static Message.Hello me(String role, String name, Address address, int gamePort) {
+        return new Message.Hello(Codec.FORMAT, role, name, address.host(), address.port(), gamePort);
     }
 
-    /** Listens on this computer only, never on the network. Opened gets each link before anything arrives on it. */
-    public static ServerSocket listen(int port, Supplier<Message.Hello> me, Link.Handler handler, Consumer<Link> opened) throws IOException {
-        ServerSocket server = new ServerSocket(port, 50, InetAddress.getLoopbackAddress());
+    /** For someone that nobody has to reach. */
+    public static Message.Hello me(String role, String name) {
+        return new Message.Hello(Codec.FORMAT, role, name, "", 0, 0);
+    }
+
+    /** Listens on this address only. Opened gets each link before anything arrives on it. */
+    public static ServerSocket listen(Address at, ClusterKey key, Supplier<Message.Hello> me, Link.Handler handler, Consumer<Link> opened) throws IOException {
+        ServerSocket server = new ServerSocket(at.port(), 50, at.inet());
+        Refusals refusals = new Refusals(text -> log.accept(text));
         Thread.ofPlatform().daemon().name("listen " + server.getLocalPort()).start(() -> {
             while (!server.isClosed()) {
                 try {
                     Socket socket = server.accept();
                     Thread.ofVirtual().start(() -> {
                         try {
-                            Link link = Link.open(socket, me.get(), handler);
+                            Link link = Link.open(SecureConnection.accept(socket, key, SecureConnection.MACHINES), me.get(), handler);
                             opened.accept(link);
                             link.start();
                         } catch (IOException e) {
-                            System.err.println("Refused a connection: " + e.getMessage());
+                            refusals.add(socket.getInetAddress().getHostAddress(), e.getMessage());
                         }
                     });
                 } catch (IOException e) {
@@ -46,16 +57,14 @@ public final class Links {
     }
 
     /** Stays connected to another machine for as long as it's wanted. */
-    public static Closeable keepConnected(String host, int port, Supplier<Message.Hello> me, Link.Handler handler, Consumer<Link> opened, BooleanSupplier wanted) {
+    public static Closeable keepConnected(Address other, ClusterKey key, Supplier<Message.Hello> me, Link.Handler handler, Consumer<Link> opened, BooleanSupplier wanted) {
         Link[] current = new Link[1];
-        Thread thread = Thread.ofPlatform().daemon().name("connect " + port).start(() -> {
+        Thread thread = Thread.ofPlatform().daemon().name("connect " + other).start(() -> {
             String lastProblem = "";
             while (wanted.getAsBoolean() && !Thread.currentThread().isInterrupted()) {
                 try {
                     if (current[0] == null || !current[0].isOpen()) {
-                        Socket socket = new Socket();
-                        socket.connect(new InetSocketAddress(host, port), 2_000);
-                        Link link = Link.open(socket, me.get(), handler);
+                        Link link = Link.open(SecureConnection.connect(other, key, SecureConnection.MACHINES), me.get(), handler);
                         current[0] = link;
                         opened.accept(link);
                         link.start();
@@ -63,7 +72,7 @@ public final class Links {
                     }
                 } catch (IOException e) {
                     String problem = String.valueOf(e.getMessage());
-                    if (!problem.equals(lastProblem)) System.err.println("Can't connect to port " + port + " yet: " + problem);
+                    if (!problem.equals(lastProblem)) log.accept("Can't connect to " + other + " yet: " + problem);
                     lastProblem = problem;
                 }
                 try {

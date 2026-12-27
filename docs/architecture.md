@@ -136,9 +136,10 @@ chunks are in its RAM, and every save goes to the shared chunk journal.
 - **Timing:** workers count lease time from **when they sent** the renewal
   request, not from clock times in the reply, so a worker always gives a
   region up slightly **before** the master could hand it to someone else.
-- **Watchdog vs. expiry:** the machine watchdog catches a dead machine fast
-  and reassigns all its regions at once; lease expiry is the region-by-region
-  safety net.
+- **Watchdog vs. expiry:** the machine watchdog notices a dead machine,
+  cancels its planned changes and raises the alarm. Its regions are
+  reassigned once their leases have run out, never before: a machine that
+  was only frozen could still be running them.
 
 **Version numbers (Decided)**
 - **A renewal with no change keeps the same version;** only the expiry time
@@ -166,6 +167,8 @@ chunks are in its RAM, and every save goes to the shared chunk journal.
     was preloaded, the pause is about a tick or two.
 - **Synced clocks:** all machines sync their clocks to one source (the
   master), using NTP or, for tighter timing, PTP on the local network.
+  (Built so far: workers measure the master's clock themselves with every
+  renewal, and don't use their computer's clock.)
 - **Safety margin:** the worker giving up chunks stops exactly at the
   scheduled time, and the worker taking them starts slightly after (for
   example 100 ms later), so even with small clock differences they never
@@ -784,6 +787,9 @@ journal, sharded and replicated the same way (2 copies).
 - Admin access (Remote Desktop, the GUI) comes in over a **VPN** only.
 
 **2. Certificates inside the network (second layer)**
+- **Built so far:** one shared key for all machines instead of certificates,
+  with everything encrypted, and only for home networks. The rest of this
+  part is still the plan.
 - Every machine gets a **certificate** for its role (master, worker,
   storage, gateway), and every connection between cluster parts checks it
   (mutual TLS). Only real CrossCurrent machines with the right role can
@@ -974,8 +980,8 @@ same commands, so anything you can do in one you can do in the other.
 - **Watchdog (per machine):** a timer for each machine showing how long
   since it last replied, filling up toward the timeout (for example 10s).
   If it hits the timeout, the watchdog triggers: every region lease held by
-  workers on that machine is reassigned right away (without waiting for the
-  leases to run out), a thread dump is saved if the machine is frozen rather
+  workers on that machine is reassigned as soon as it has run out (about the
+  same moment, because it wasn't renewed anymore), a thread dump is saved if the machine is frozen rather
   than gone, and it can be restarted.
 - **Trigger history:** a list of past watchdog triggers with the time, the
   machine and what happened (no reply, frozen).

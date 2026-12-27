@@ -136,20 +136,15 @@ public final class LeaseTable {
     }
 
     /**
-     * For the watchdog: everything the worker had expires right now. Returns those leases, and cancels
-     * changes that weren't committed yet. A worker that was only frozen can wake up and still think it
-     * owns them, and then SaveGuard is what rejects its saves.
+     * For the watchdog: cancels changes with this worker that weren't committed yet. Its leases still end on their own
+     * time. The worker may only be frozen, and wake up while it still thinks that it owns them.
      */
-    public Events workerLost(String worker) {
-        List<Lease> expired = new ArrayList<>();
+    public List<Change> workerLost(String worker) {
         List<Change> cancelled = new ArrayList<>();
         for (Pending p : List.copyOf(changes.values())) {
             if (!p.committed() && p.change.workers().contains(worker)) cancelled.add(drop(p));
         }
-        for (Entry e : entries.values()) {
-            if (!e.expired && e.lease.worker().equals(worker)) expire(e, expired, cancelled);
-        }
-        return new Events(List.of(), cancelled, expired);
+        return cancelled;
     }
 
     /**

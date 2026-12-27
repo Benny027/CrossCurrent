@@ -48,6 +48,8 @@ final class Cluster {
     /** At the start all workers get time to show up, so the land doesn't have to move again right away. */
     private static final long GATHER = 3_000;
     private static final long REST = 2_000;
+    /** After this many failed moves in a row it doesn't wait any longer than before: half a minute. */
+    private static final int MOST_FAILED = 15;
     /** A worker that was silent for this long gets nothing new. */
     private static final long QUIET = 3_000;
     private static final long LAST_PLAYERS = 10_000;
@@ -58,6 +60,8 @@ final class Cluster {
         final String name;
         Message.Hello hello;
         boolean connected;
+        /** It gets the time with its first renewal. Before that, it can't tell when land becomes its own. */
+        boolean knowsTime;
         long lastReply;
         Message.Stats stats;
         boolean draining;
@@ -84,6 +88,8 @@ final class Cluster {
     private final Set<Long> expired = new HashSet<>();
     private Change change;
     private long restUntil;
+    /** In a row. */
+    private int failedMoves;
     private long gatherUntil;
     private long mapNumber;
 
@@ -108,6 +114,7 @@ final class Cluster {
         if (w.off) w.draining = false;
         w.hello = hello;
         w.connected = true;
+        w.knowsTime = false;
         w.lastReply = now;
         w.turningOff = false;
         w.off = false;
@@ -134,6 +141,7 @@ final class Cluster {
         Worker w = workers.get(name);
         if (w == null) return Set.of();
         w.lastReply = now;
+        w.knowsTime = true;
         w.stats = stats;
         if (w.triggered) {
             w.triggered = false;
@@ -146,6 +154,8 @@ final class Cluster {
         if (!ok) {
             outside.log(worker + " wasn't ready to move land", true);
             cancel(id, now);
+            // It could be like that for a while, for example if its connection is slow.
+            restUntil = Math.max(restUntil, now + REST * Math.min(++failedMoves, MOST_FAILED));
             return;
         }
         Optional<Change> committed = table.confirm(id, worker, now);
@@ -164,6 +174,7 @@ final class Cluster {
 
     void tick(long now) {
         LeaseTable.Events events = table.advance(now);
+        if (!events.executed().isEmpty()) failedMoves = 0;
         for (Change done : events.executed()) {
             outside.log("Moved " + done.stops().size() + (done.stops().size() == 1 ? " region" : " regions") + " to "
                     + String.join(", ", new java.util.TreeSet<>(done.starts().stream().map(Lease::worker).toList())), false);
@@ -179,12 +190,11 @@ final class Cluster {
             if (w.off || w.triggered || now - w.lastReply < WATCHDOG) continue;
             w.triggered = true;
             outside.triggered(w.name, "No reply for " + WATCHDOG / 1_000 + "s");
-            LeaseTable.Events lost = table.workerLost(w.name);
-            for (Change off : lost.cancelled()) {
+            // Its land is over when its leases are, which is about now. Until then it may still run it.
+            for (Change off : table.workerLost(w.name)) {
                 tellCancelled(off);
                 if (off.equals(change)) change = null;
             }
-            changed |= noteExpired(lost.expired());
         }
         changed |= giveOut(now);
         if (changed) {
@@ -396,7 +406,7 @@ final class Cluster {
     }
 
     private static boolean able(Worker w, long now, boolean drainingToo) {
-        return w.connected && !w.off && (drainingToo || !w.draining) && now - w.lastReply < QUIET;
+        return w.connected && w.knowsTime && !w.off && (drainingToo || !w.draining) && now - w.lastReply < QUIET;
     }
 
     private long touching(Region region, String worker) {

@@ -6,6 +6,8 @@ import dev.crosscurrent.core.*;
 import dev.crosscurrent.protocol.Message;
 import java.util.*;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /** Runs the master with pretend workers, a pretend clock and a slow, unreliable network. */
 class ClusterTest {
@@ -60,6 +62,7 @@ class ClusterTest {
                 case Message.Grant g -> held.granted(g.lease(), g.grantedAt());
                 case Message.Commit c -> { if (planned.containsKey(c.change())) held.committed(planned.remove(c.change())); }
                 case Message.Cancel c -> { planned.remove(c.change()); held.cancelled(c.change()); }
+                case Message.Welcome w -> loaded.clear(); // It says again what it runs, because the master may have restarted.
                 case Message.TurnOff t -> { off = true; alive = false; }
                 default -> {}
             }
@@ -244,9 +247,11 @@ class ClusterTest {
         assertNotNull(master.move("overworld.9.9", "worker-a", now));
     }
 
-    /** Hours of crashes, freezes, restarts of workers and of the master. */
-    @Test
-    void nothingEverRunsTwice() {
+    /** Hours of crashes, freezes, restarts of workers and of the master. Each number is another story. */
+    @ParameterizedTest
+    @ValueSource(longs = {5, 7, 12, 40, 44, 87, 94})
+    void nothingEverRunsTwice(long story) {
+        random.setSeed(story);
         startMaster();
         for (String w : List.of("worker-a", "worker-b", "worker-c")) join(w);
         int crashes = 0;
@@ -266,7 +271,7 @@ class ClusterTest {
             run(random.nextInt(20_000));
         }
         assertTrue(crashes > 30);
-        for (Fake f : List.copyOf(workers.values())) if (!f.alive) join(f.name); else { f.frozenUntil = 0; master.resume(f.name); }
+        for (Fake f : List.copyOf(workers.values())) { if (!f.alive) join(f.name); else f.frozenUntil = 0; master.resume(f.name); }
         run(60_000);
         assertEquals(8, owned());
         for (String w : workers.keySet()) assertTrue(runs(w) >= 2, w + " has " + runs(w));

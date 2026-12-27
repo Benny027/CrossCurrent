@@ -3,10 +3,13 @@ package dev.crosscurrent.paper;
 import dev.crosscurrent.core.Change;
 import dev.crosscurrent.core.HeldLeases;
 import dev.crosscurrent.core.LeaseSettings;
+import dev.crosscurrent.core.SharedClock;
 import dev.crosscurrent.protocol.Link;
 import dev.crosscurrent.protocol.Links;
 import dev.crosscurrent.protocol.Message;
 import dev.crosscurrent.protocol.Vitals;
+import dev.crosscurrent.secure.Address;
+import dev.crosscurrent.secure.ClusterKey;
 import java.io.Closeable;
 import java.io.IOException;
 import java.net.ServerSocket;
@@ -30,12 +33,15 @@ import org.bukkit.plugin.java.JavaPlugin;
 
 /** Connects this server to the rest of the cluster, and passes everything on to Land, Mobs and People. */
 final class Worker implements Link.Handler {
+    private static final long STARTED = System.nanoTime();
+
     private record Later(long tick, Runnable task) {}
 
     private final JavaPlugin plugin;
     private final MinecraftServer server = MinecraftServer.getServer();
     private final String name;
     private final WorkerSettings settings;
+    private final ClusterKey key;
     private final Store store = new Store();
     private final ExecutorService background = Executors.newFixedThreadPool(4, task -> {
         Thread t = new Thread(task, "crosscurrent");
@@ -50,6 +56,8 @@ final class Worker implements Link.Handler {
 
     private Link master;
     private HeldLeases held;
+    private final SharedClock clock = new SharedClock();
+    private boolean clockWasExact = true;
     /** Changes that this worker is ready for, until they're committed or cancelled. */
     private final Map<Long, Change> planned = new HashMap<>();
     private final Map<String, Link> peers = new HashMap<>();
@@ -66,15 +74,16 @@ final class Worker implements Link.Handler {
     private long lastSecond;
     private volatile boolean closed;
 
-    Worker(JavaPlugin plugin, WorkerSettings settings) {
+    Worker(JavaPlugin plugin, WorkerSettings settings, ClusterKey key) {
         this.plugin = plugin;
         this.name = settings.name();
         this.settings = settings;
-        connections.add(Links.keepConnected(settings.storage().host(), settings.storage().port(), this::me, (link, message) -> {}, store::connected, () -> !closed));
+        this.key = key;
+        connections.add(Links.keepConnected(settings.storage(), key, this::me, (link, message) -> {}, store::connected, () -> !closed));
     }
 
     private Message.Hello me() {
-        return Links.me("worker", name, settings.address().port(), server.getPort());
+        return Links.me("worker", name, settings.address(), server.getPort());
     }
 
     /** Before any chunk is loaded. */
@@ -93,8 +102,8 @@ final class Worker implements Link.Handler {
 
     /** Once the server is up and ticking. */
     void join() throws IOException {
-        listener = Links.listen(settings.address().port(), this::me, this, this::opened);
-        connections.add(Links.keepConnected(settings.master().host(), settings.master().port(), this::me, this, this::opened, () -> !closed));
+        listener = Links.listen(settings.address(), key, this::me, this, this::opened);
+        connections.add(Links.keepConnected(settings.master(), key, this::me, this, this::opened, () -> !closed));
     }
 
     void close() {
@@ -198,13 +207,14 @@ final class Worker implements Link.Handler {
 
     // ---- Every tick ----
 
-    private static long now() {
-        return System.currentTimeMillis();
+    /** Only counts up on this machine. The computer's clock isn't used for anything, because it could be wrong or change. */
+    private static long here() {
+        return (System.nanoTime() - STARTED) / 1_000_000;
     }
 
     void tickStart() {
         runTasks();
-        if (held != null) land.update(held.running(now()));
+        if (held != null && clock.isKnown()) land.update(held.running(clock.now(here())));
         land.tickStart();
     }
 
@@ -219,8 +229,8 @@ final class Worker implements Link.Handler {
         safely(land::tickEnd);
         safely(mobs::tickEnd);
         safely(people::tickEnd);
-        if (now() - lastSecond < 1_000) return;
-        lastSecond = now();
+        if (here() - lastSecond < 1_000) return;
+        lastSecond = here();
         safely(this::renew);
         safely(() -> land.saveChanged(tick % 100 < 20));
         safely(people::saveEveryone);
@@ -230,10 +240,36 @@ final class Worker implements Link.Handler {
 
     private void renew() {
         if (master == null || held == null) return;
-        long asked = now();
+        long asked = here();
+        List<Long> versions = clock.isKnown() ? held.toRenew(clock.now(asked)) : List.of();
         long bytes = store.bytes() + master.bytes() + peers.values().stream().mapToLong(Link::bytes).sum() + gateways.stream().mapToLong(Link::bytes).sum();
         Message.Stats stats = Vitals.of(Math.min(20, Bukkit.getTPS()[0]), Bukkit.getAverageTickTime(), bytes, people.online(), land.busy(mobs.byChunk()));
-        master.ask(new Message.Renew(held.toRenew(asked), stats)).thenAccept(answer -> main(() -> held.renewed(((Message.Renewed) answer).versions(), asked)));
+        master.ask(new Message.Renew(versions, stats)).thenAccept(answer -> {
+            long answered = here(); // Before it waits for its turn.
+            main(() -> renewed((Message.Renewed) answer, asked, answered));
+        });
+    }
+
+    private void renewed(Message.Renewed answer, long asked, long answered) {
+        boolean first = !clock.isKnown();
+        long back = clock.measured(asked, answered, answer.now());
+        if (back > 0) held.clockWentBack(back);
+        held.renewed(answer.versions(), clock.at(asked));
+        if (first) checkOwnClock(answered);
+        boolean exact = clock.isExact(answered);
+        if (exact == clockWasExact) return;
+        clockWasExact = exact;
+        if (exact) log("The connection to the master is fast enough again");
+        else plugin.getLogger().warning("The master takes too long to answer to keep the clocks together (up to " + clock.errorAt(answered)
+                + " ms off). This worker can't get new land until that's better. Everything it has goes on");
+    }
+
+    /** Only for whoever reads the logs. */
+    private void checkOwnClock(long here) {
+        long off = (System.currentTimeMillis() - clock.at(here)) / 1_000;
+        if (Math.abs(off) < 2) return;
+        plugin.getLogger().warning("This computer's clock is " + Math.abs(off) + " seconds " + (off > 0 ? "ahead of" : "behind")
+                + " the master's. That's no problem, because everything goes by the master's. Only the times in the logs don't match");
     }
 
     void tellTime() {
@@ -313,6 +349,10 @@ final class Worker implements Link.Handler {
                 log("The master turned this worker off");
                 Bukkit.shutdown();
             }
+            case Message.Refused r -> {
+                plugin.getLogger().severe(r.why());
+                Bukkit.shutdown();
+            }
             case Message.RoutingMap m -> map(m);
             case Message.Unwatch u -> land.unwatch(from, u.chunk());
             case Message.Blocks b -> land.blocks(from, b);
@@ -338,7 +378,7 @@ final class Worker implements Link.Handler {
             try {
                 CompletableFuture<? extends Message> later = switch (question) {
                     case Message.Prepare p -> {
-                        boolean ok = held != null && held.prepare(p.change(), now());
+                        boolean ok = held != null && clock.isExact(here()) && held.prepare(p.change(), clock.now(here()));
                         if (ok) planned.put(p.change().id(), p.change());
                         yield CompletableFuture.completedFuture(new Message.Ready(p.change().id(), ok));
                     }
@@ -360,6 +400,7 @@ final class Worker implements Link.Handler {
     private void welcome(Message.Welcome w) {
         if (held != null) { // The master restarted. Everything we have is still ours, but it doesn't know what's running.
             land.announceAgain();
+            renew(); // Its clock may be another one now.
             return;
         }
         try {
@@ -370,6 +411,7 @@ final class Worker implements Link.Handler {
         land.area(w.area());
         held = new HeldLeases(name, new LeaseSettings(w.leaseMillis(), w.marginMillis(), w.smallestSide()));
         log("Joined the cluster as number " + w.number());
+        renew(); // Nothing runs before it knows what time it is.
     }
 
     private void map(Message.RoutingMap m) {
@@ -381,7 +423,7 @@ final class Worker implements Link.Handler {
             // One connection for every two workers, made by the one that comes first in the alphabet.
             if (w.name().compareTo(name) <= 0 || connecting.containsKey(w.name())) continue;
             wanted.add(w.name());
-            connecting.put(w.name(), Links.keepConnected(w.host(), w.port(), this::me, this, this::opened, () -> !closed && wanted.contains(w.name())));
+            connecting.put(w.name(), Links.keepConnected(new Address(w.host(), w.port()), key, this::me, this, this::opened, () -> !closed && wanted.contains(w.name())));
         }
         for (String old : List.copyOf(connecting.keySet())) {
             // A master that just restarted hasn't heard from everyone yet.

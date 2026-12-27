@@ -3,6 +3,7 @@ package dev.crosscurrent.program;
 import dev.crosscurrent.gateway.Gateway;
 import dev.crosscurrent.journal.JournalServer;
 import dev.crosscurrent.master.Master;
+import dev.crosscurrent.secure.ClusterKey;
 import java.awt.GraphicsEnvironment;
 import java.io.BufferedReader;
 import java.io.Console;
@@ -12,9 +13,6 @@ import java.net.BindException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.attribute.PosixFilePermissions;
-import java.security.SecureRandom;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
@@ -32,7 +30,7 @@ public final class Main {
             java -jar crosscurrent.jar <parts>     only these, in this folder: master, storage, gateway
             java -jar crosscurrent.jar make-world  only gets Paper, and makes a world in this folder""";
     static final Path SETTINGS = Path.of("crosscurrent.properties");
-    private static final String SECRET = "forwarding.txt";
+    private static final Path KEY = Path.of(ClusterKey.FILE);
     /** So it can never start itself again and again. */
     private static final String IN_FOLDER = "crosscurrent.in-folder";
 
@@ -56,6 +54,12 @@ public final class Main {
             if (!makeWorld && !Settings.PARTS.containsAll(words)) throw new Problem(HELP);
             if (words.isEmpty() && !Files.exists(SETTINGS)) {
                 Launcher.run();
+                return;
+            }
+            if (words.isEmpty() && Files.readAllLines(SETTINGS).contains("run=worker")) {
+                OneWorker.run(SETTINGS);
+                if (!window) System.exit(0);
+                System.out.println("\nYou can close this window now.");
                 return;
             }
             if (!Files.exists(SETTINGS)) {
@@ -84,21 +88,35 @@ public final class Main {
 
     private static void run(Settings settings, Set<String> parts) throws IOException, Problem {
         stopWithLauncher();
-        // Also if the gateway isn't started yet, because the workers need it before that.
-        if (settings.run().contains("gateway")) secret(Path.of(""));
+        // Someone who runs everything from one folder doesn't have one yet. Otherwise a new one would be the wrong one.
+        if (!Files.exists(KEY) && settings.run().equals(Settings.PARTS)) ClusterKey.random().write(KEY);
+        ClusterKey key;
+        try {
+            key = ClusterKey.read(KEY);
+            if (parts.contains("master")) {
+                settings.master().checkIsHere("master");
+                settings.gui().checkIsHere("gui");
+            }
+            if (parts.contains("storage")) settings.storage().checkIsHere("storage");
+            if (parts.contains("gateway")) settings.players().checkIsHere("players");
+        } catch (IllegalArgumentException e) {
+            throw new Problem("In " + SETTINGS + ": " + e.getMessage());
+        } catch (IOException e) {
+            throw new Problem(e.getMessage());
+        }
         if (parts.contains("storage")) checkWorld(settings);
         Master master = null;
         if (parts.contains("master")) {
             try {
                 master = new Master(Path.of("master.state"), settings.area(), Master.cut(settings.area(), settings.regionX(), settings.regionZ()),
-                        settings.master().port(), settings.gui().port());
+                        settings.master(), settings.gui(), key);
             } catch (BindException e) {
                 throw taken("master or gui", settings.master().port() + " or " + settings.gui().port());
             }
         }
         if (parts.contains("storage")) {
             try {
-                JournalServer storage = new JournalServer(settings.folder().resolve("journal"), settings.folder(), "storage", settings.storage().port());
+                JournalServer storage = new JournalServer(settings.folder().resolve("journal"), settings.folder(), "storage", settings.storage(), key);
                 Runtime.getRuntime().addShutdownHook(new Thread(storage::finish));
                 storage.reportTo(settings.master());
                 System.out.println("Storage ready on port " + storage.port());
@@ -108,12 +126,10 @@ public final class Main {
         }
         listenToTyping(master);
         try {
-            if (parts.contains("gateway")) Gateway.run(settings.players(), settings.master(), settings.storage(), secret(Path.of("")));
+            if (parts.contains("gateway")) Gateway.run(settings.players(), settings.master(), settings.storage(), key);
             Thread.currentThread().join(); // The work happens on other threads.
         } catch (BindException e) {
             throw taken("players", settings.players().port());
-        } catch (IllegalArgumentException e) {
-            throw new Problem("In " + SECRET + ": " + e.getMessage());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
@@ -133,23 +149,6 @@ public final class Main {
             System.out.println("Careful: " + missing + " of the " + settings.area().chunks() + " chunks in the area aren't in the world. They stay empty, "
                     + "because the workers don't make new land yet.");
         }
-    }
-
-    /** With this, the gateway proves to the workers that it checked a player's account. */
-    static String secret(Path folder) throws IOException {
-        Path file = folder.resolve(SECRET);
-        if (!Files.exists(file)) {
-            byte[] random = new byte[32];
-            new SecureRandom().nextBytes(random);
-            writePrivately(file, HexFormat.of().formatHex(random) + "\n");
-        }
-        return Files.readString(file).strip();
-    }
-
-    static void writePrivately(Path file, String text) throws IOException {
-        if (!Files.exists(file)) Files.createFile(file);
-        if (file.getFileSystem().supportedFileAttributeViews().contains("posix")) Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-------"));
-        Files.writeString(file, text);
     }
 
     /** If the program that started this one is gone, nobody could turn it off anymore. */

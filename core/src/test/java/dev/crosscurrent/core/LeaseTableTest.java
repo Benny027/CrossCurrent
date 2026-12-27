@@ -76,13 +76,13 @@ class LeaseTableTest {
     }
 
     @Test
-    void lostWorkerCancelsItsChangesAndFreesItsRegions() {
+    void lostWorkerCancelsItsChangesAndKeepsItsLandUntilItMustHaveStopped() {
         Lease old = table.grant(HOME, "a", 0);
         Change change = table.schedule(List.of(42L), List.of(new Placement(HOME, "b")), 2000, 0);
-        LeaseTable.Events events = table.workerLost("a");
-        assertEquals(List.of(change), events.cancelled());
-        assertEquals(List.of(old), events.expired());
-        assertEquals("c", table.reassign(42, "c", 100).worker());
+        assertEquals(List.of(change), table.workerLost("a"));
+        assertThrows(IllegalStateException.class, () -> table.reassign(42, "c", 100), "It may still run it");
+        assertEquals(List.of(old), table.advance(10_100).expired());
+        assertEquals("c", table.reassign(42, "c", 10_100).worker());
     }
 
     @Test

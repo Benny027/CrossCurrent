@@ -11,6 +11,9 @@ import dev.crosscurrent.protocol.Link;
 import dev.crosscurrent.protocol.Links;
 import dev.crosscurrent.protocol.Message;
 import dev.crosscurrent.protocol.Vitals;
+import dev.crosscurrent.secure.Address;
+import dev.crosscurrent.secure.ClusterKey;
+import dev.crosscurrent.secure.Refusals;
 import java.io.Closeable;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -38,6 +41,8 @@ import java.util.concurrent.TimeUnit;
  * coordinates. Players, chunks and block changes never go through it.
  */
 public final class Master implements Closeable {
+    private static final long STARTED = System.currentTimeMillis();
+    private static final long STARTED_NANOS = System.nanoTime();
     private static final int TICK_MILLIS = 20;
     private static final int HISTORY = 40;
     private static final int MAX_LOG = 500;
@@ -75,10 +80,11 @@ public final class Master implements Closeable {
     private Cluster cluster;
     private final Machine self = new Machine("master", "Master");
 
+    private final Refusals refusals = new Refusals(text -> log(text, true));
     private final ServerSocket server;
     private final GuiServer gui;
 
-    public Master(Path stateFile, Region area, List<Region> regions, int port, int guiPort) throws IOException {
+    public Master(Path stateFile, Region area, List<Region> regions, Address at, Address guiAt, ClusterKey key) throws IOException {
         State saved = State.read(stateFile, now());
         cluster = new Cluster(LeaseSettings.DEFAULT, area, regions, saved, new Cluster.Outside() {
             @Override
@@ -122,13 +128,14 @@ public final class Master implements Closeable {
         self.lastReply = now();
         thread.scheduleAtFixedRate(() -> guard(() -> cluster.tick(now())), 0, TICK_MILLIS, TimeUnit.MILLISECONDS);
         thread.scheduleAtFixedRate(() -> guard(this::everySecond), 0, 1, TimeUnit.SECONDS);
-        server = Links.listen(port, () -> Links.me("master", "master", port, 0), new Handler(), link -> thread.execute(() -> guard(() -> joined(link))));
-        gui = new GuiServer(this, guiPort);
+        server = Links.listen(at, key, () -> Links.me("master", "master", at, 0), new Handler(), link -> thread.execute(() -> guard(() -> joined(link))));
+        gui = new GuiServer(this, guiAt, key);
         log("Master ready", false);
     }
 
+    /** The clock that the whole cluster goes by. Nobody can change it while this runs, not even whoever sets the computer's clock. */
     private static long now() {
-        return System.currentTimeMillis();
+        return STARTED + (System.nanoTime() - STARTED_NANOS) / 1_000_000;
     }
 
     /** If it can't write down who owns what, it may not go on. The workers keep running until their leases end. */
@@ -158,12 +165,12 @@ public final class Master implements Closeable {
                 String name = link.other().name();
                 Machine m = machines.get(name);
                 long now = now();
-                if (m == null || m.link != link) return new Message.Renewed(List.of()); // It has connected again since.
+                if (m == null || m.link != link) return new Message.Renewed(List.of(), now); // It has connected again since.
                 if (m.stats != null && now > m.lastReply) m.megabits = Math.max(0, r.stats().networkBytes() - m.stats.networkBytes()) * 8 / 1e3 / (now - m.lastReply);
                 m.lastReply = now;
                 m.stats = r.stats();
-                if (!link.other().role().equals("worker")) return new Message.Renewed(List.of());
-                return new Message.Renewed(List.copyOf(cluster.renew(name, r.versions(), r.stats(), now)));
+                if (!link.other().role().equals("worker")) return new Message.Renewed(List.of(), now);
+                return new Message.Renewed(List.copyOf(cluster.renew(name, r.versions(), r.stats(), now)), now);
             }, thread);
         }
 
@@ -188,6 +195,14 @@ public final class Master implements Closeable {
             return;
         }
         Machine m = machines.computeIfAbsent(hello.name(), n -> new Machine(n, hello.role().substring(0, 1).toUpperCase(Locale.ROOT) + hello.role().substring(1)));
+        if (m.link != null && m.link.isOpen() && !m.link.otherHost().equals(link.otherHost())) {
+            // Taking turns would only make both of them lose their land again and again.
+            String why = "There's already a " + m.name + " on " + m.link.otherHost() + ", so the one on " + link.otherHost() + " can't join. Only one of them may run.";
+            refusals.add(link.otherHost(), "also calls itself " + m.name + ", like the one on " + m.link.otherHost());
+            link.send(new Message.Refused(why));
+            thread.schedule(link::close, 1, TimeUnit.SECONDS); // So it still arrives.
+            return;
+        }
         if (m.link != null) m.link.close();
         m.link = link;
         m.lastReply = now();

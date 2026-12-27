@@ -32,8 +32,8 @@ public sealed interface Message {
     /** Asks for more time for these leases, and says how it's going. Answered with Renewed. */
     record Renew(List<Long> versions, Stats stats) implements Message {}
 
-    /** The leases that got more time. The others aren't the worker's anymore. */
-    record Renewed(List<Long> versions) implements Message {}
+    /** The leases that got more time. The others aren't the worker's anymore. Now is what the master's clock said. */
+    record Renewed(List<Long> versions, long now) implements Message {}
 
     record Grant(Lease lease, long grantedAt) implements Message {}
 
@@ -51,6 +51,9 @@ public sealed interface Message {
 
     /** Everything was taken off this worker, so it can turn itself off. */
     record TurnOff() implements Message {}
+
+    /** Another machine with the same name is there already, so this one can't join. Why is for whoever runs it. */
+    record Refused(String why) implements Message {}
 
     /** Who runs what. Workers and gateways get a new one after every change. */
     record RoutingMap(long number, List<Lease> leases, List<Worker> workers) implements Message {}

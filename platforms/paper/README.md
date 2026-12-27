@@ -3,7 +3,7 @@
 The Paper worker: a plugin that makes a normal Paper 1.21.11 server run only its part of the world. The rest it can
 see, but not change by itself.
 
-It works, on one computer. [`crosscurrent.jar`](../../program) puts it in the workers' `plugins` folders by itself.
+It works, on one computer or in a home network. [`crosscurrent.jar`](../../program) puts it in the workers' `plugins` folders by itself.
 
 > [!IMPORTANT]
 > **It's a plugin for now, not a Paper fork like the design says.** That was much quicker to build, and it already does
@@ -19,6 +19,7 @@ It works, on one computer. [`crosscurrent.jar`](../../program) puts it in the wo
 | `Mobs` | Mobs, items and other entities. Each runs on one worker, and the others show a copy |
 | `People` | Players: their data, and moving them to another worker |
 | `Rules` | What nobody may do where, for example open a chest on another worker's land |
+| `SecurePlayers` | Only lets gateways with the cluster key in, and encrypts what they say |
 | `Store` | The storage, as this worker sees it |
 | `Hooks` | Everything that changes Paper's insides |
 | `LandChunk`, `Section`, `WorkerPlugin` | A chunk, 16 x 16 x 16 blocks that notice every change, and the plugin itself |

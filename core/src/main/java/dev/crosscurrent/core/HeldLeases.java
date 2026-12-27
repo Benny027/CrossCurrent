@@ -106,6 +106,16 @@ public final class HeldLeases {
         return held.values().stream().filter(h -> h.runs(now)).map(h -> h.lease).toList();
     }
 
+    /** The master's clock went back this far, so what's left of every lease has to go back with it. */
+    public void clockWentBack(long millis) {
+        for (long version : List.copyOf(held.keySet())) {
+            Held h = held.get(version);
+            Held moved = new Held(h.lease, h.startAt - millis, h.expiresAt - millis);
+            moved.ending = h.ending;
+            held.put(version, moved);
+        }
+    }
+
     /** Forgets a lease, once its region is saved and out of memory. */
     public void forget(long version) {
         held.remove(version);

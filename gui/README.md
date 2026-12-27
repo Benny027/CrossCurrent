@@ -86,4 +86,6 @@ Both window titles show the version. Raise `NUMBER` in `link/Version.java` every
 
 The master sends the same snapshots the simulator does, and the GUI shows them. The list of commands comes from the master too. Don't run the simulator and the master at the same time, because they use the same port.
 
-Still to do: the connection only works on one computer and has no login or encryption. The design requires both before the GUI connects over a network. The commands are examples until the real list is decided, and the design calls for Brigadier to handle them.
+With `cluster.key` next to it, the GUI connects to the master in `gui.properties`, and everything is encrypted. Without a key it looks for the simulator on this computer.
+
+Still to do: a login, so not everyone with the key can do everything. The commands are examples until the real list is decided, and the design calls for Brigadier to handle them.

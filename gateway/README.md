@@ -4,7 +4,7 @@ Where players connect. It keeps each player's connection open the whole time and
 runs the land they're on, so crossing a border or a worker's crash never shows a loading screen. It's made from
 scratch, instead of using Velocity.
 
-It works, on one computer. It's part of `crosscurrent.jar`, see [program](../program).
+It works, on one computer or in a home network. It's part of `crosscurrent.jar`, see [program](../program).
 
 | Class | What it does |
 |---|---|
@@ -25,7 +25,7 @@ After a crash there's no old worker, so the new one starts from what was saved l
 last saw the player.
 
 The workers only let players in that the gateway vouches for. It uses Velocity's way of doing that, because Paper
-has it built in. The secret for it is in a file. Whoever has that file can join as anyone.
+has it built in. The secret for it is made from `cluster.key`. Whoever has that file can join as anyone.
 
 ## Not done yet
 

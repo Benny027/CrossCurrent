@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import dev.crosscurrent.core.*;
 import dev.crosscurrent.link.*;
 import dev.crosscurrent.protocol.*;
+import dev.crosscurrent.secure.*;
 import java.io.*;
 import java.net.*;
 import java.nio.file.Path;
@@ -23,12 +24,14 @@ class MasterTest {
     @Test
     void aWorkerGetsLandAndTheGuiSeesIt(@TempDir Path folder) throws Exception {
         Region area = Region.between(Dimension.OVERWORLD, 0, 0, 15, 15);
-        int port = freePort();
-        int guiPort = freePort();
+        Address at = new Address("127.0.0.1", freePort());
+        Address guiAt = new Address("127.0.0.1", freePort());
+        ClusterKey key = ClusterKey.random();
         BlockingQueue<Message> arrived = new LinkedBlockingQueue<>();
-        try (Master master = new Master(folder.resolve("state"), area, Master.cut(area, 8, 16), port, guiPort);
-             Socket gui = new Socket(InetAddress.getLoopbackAddress(), guiPort)) {
-            Link link = Link.open(new Socket(InetAddress.getLoopbackAddress(), port), Links.me("worker", "worker-a", 1, 2), (l, m) -> arrived.add(m)).start();
+        try (Master master = new Master(folder.resolve("state"), area, Master.cut(area, 8, 16), at, guiAt, key);
+             SecureConnection gui = SecureConnection.connect(guiAt, key, SecureConnection.GUI)) {
+            assertThrows(IOException.class, () -> SecureConnection.connect(guiAt, ClusterKey.random(), SecureConnection.GUI), "Anyone could move land then");
+            Link link = Link.open(SecureConnection.connect(at, key, SecureConnection.MACHINES), Links.me("worker", "worker-a", new Address("127.0.0.1", 1), 2), (l, m) -> arrived.add(m)).start();
             Message.Welcome welcome = (Message.Welcome) arrived.take();
             assertEquals(area, welcome.area());
             List<Lease> mine = new ArrayList<>();
@@ -42,10 +45,11 @@ class MasterTest {
             Message.Stats stats = Vitals.of(20, 7.5, 1000, List.of(new Message.Online(id, "Someone", 12)), List.of(new Message.Busy(mine.getFirst().version(), 1, 2, 3)));
             Message.Renewed renewed = (Message.Renewed) link.ask(new Message.Renew(mine.stream().map(Lease::version).toList(), stats)).get();
             assertEquals(2, renewed.versions().size());
+            assertEquals(System.currentTimeMillis(), renewed.now(), 1_000);
 
-            DataInputStream in = new DataInputStream(new BufferedInputStream(gui.getInputStream()));
+            DataInputStream in = new DataInputStream(new BufferedInputStream(gui.in()));
             assertEquals(Wire.HEADER, in.readInt());
-            new DataOutputStream(gui.getOutputStream()).writeUTF("/region info overworld.0.0");
+            new DataOutputStream(gui.out()).writeUTF("/region info overworld.0.0");
             List<String> log = new ArrayList<>();
             ClusterSnapshot s;
             do {
@@ -59,5 +63,59 @@ class MasterTest {
             link.close();
         }
         assertEquals(2, State.read(folder.resolve("state"), 0).leases().size());
+    }
+
+    private static void relay(ServerSocket from, Address to) {
+        try {
+            Socket in = from.accept();
+            Socket out = new Socket();
+            out.bind(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0));
+            out.connect(new InetSocketAddress(to.inet(), to.port()));
+            Thread.ofPlatform().daemon().start(() -> pass(in, out));
+            pass(out, in);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    private static void pass(Socket from, Socket to) {
+        try (from; to) {
+            from.getInputStream().transferTo(to.getOutputStream());
+        } catch (IOException e) {
+            // One of them hung up.
+        }
+    }
+
+    /** Someone copied a worker's folder to another computer and left the old one on. */
+    @Test
+    void twoComputersCantBeTheSameWorker(@TempDir Path folder) throws Exception {
+        String here = NetworkInterface.networkInterfaces().flatMap(NetworkInterface::inetAddresses).filter(InetAddress::isSiteLocalAddress)
+                .map(InetAddress::getHostAddress).findFirst().orElse(null);
+        Assumptions.assumeTrue(here != null, "This computer isn't in a network");
+        Region area = Region.between(Dimension.OVERWORLD, 0, 0, 7, 7);
+        ClusterKey key = ClusterKey.random();
+        Address at = new Address(here, freePort());
+        try (Master master = new Master(folder.resolve("state"), area, List.of(area), at, new Address("127.0.0.1", freePort()), key)) {
+            BlockingQueue<Message> first = new LinkedBlockingQueue<>();
+            BlockingQueue<Message> second = new LinkedBlockingQueue<>();
+            Link a = Link.open(SecureConnection.connect(at, key, SecureConnection.MACHINES), Links.me("worker", "worker-a"), (l, m) -> first.add(m)).start();
+            assertInstanceOf(Message.Welcome.class, first.take());
+            // Through a relay it comes from another address, which is as good as another computer.
+            try (ServerSocket relay = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+                Thread.ofPlatform().daemon().start(() -> relay(relay, at));
+                BlockingQueue<Message> copy = new LinkedBlockingQueue<>();
+                Link b = Link.open(SecureConnection.connect(new Address("127.0.0.1", relay.getLocalPort()), key, SecureConnection.MACHINES), Links.me("worker", "worker-a"), (l, m) -> copy.add(m)).start();
+                String why = assertInstanceOf(Message.Refused.class, copy.take()).why();
+                assertTrue(why.contains("already a worker-a on " + here), why);
+                for (int i = 0; i < 200 && b.isOpen(); i++) Thread.sleep(20);
+                assertFalse(b.isOpen());
+                assertTrue(a.isOpen(), "The first one isn't bothered");
+            }
+            Link again = Link.open(SecureConnection.connect(at, key, SecureConnection.MACHINES), Links.me("worker", "worker-a"), (l, m) -> second.add(m)).start();
+            assertInstanceOf(Message.Welcome.class, second.take(), "The same computer may connect again");
+            assertTrue(again.isOpen());
+            for (int i = 0; i < 100 && a.isOpen(); i++) Thread.sleep(20);
+            assertFalse(a.isOpen());
+        }
     }
 }

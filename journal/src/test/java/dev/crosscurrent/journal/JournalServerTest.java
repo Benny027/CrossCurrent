@@ -4,7 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import dev.crosscurrent.core.*;
 import dev.crosscurrent.protocol.*;
-import java.net.*;
+import dev.crosscurrent.secure.*;
 import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
@@ -17,13 +17,14 @@ class JournalServerTest {
     private static final ChunkPos CHUNK = new ChunkPos(Dimension.OVERWORLD, 1, 2);
 
     @TempDir Path folder;
+    private final ClusterKey key = ClusterKey.random();
     private JournalServer server;
     private Link a;
     private Link b;
 
     @BeforeEach
     void start() throws Exception {
-        server = new JournalServer(folder.resolve("journal"), folder.resolve("server"), "storage", 0);
+        server = new JournalServer(folder.resolve("journal"), folder.resolve("server"), "storage", new Address("127.0.0.1", 0), key);
         a = connect("a");
         b = connect("b");
     }
@@ -36,7 +37,17 @@ class JournalServerTest {
     }
 
     private Link connect(String name) throws Exception {
-        return Link.open(new Socket(InetAddress.getLoopbackAddress(), server.port()), Links.me("worker", name, 0, 0), (link, m) -> {}).start();
+        return Link.open(SecureConnection.connect(new Address("127.0.0.1", server.port()), key, SecureConnection.MACHINES), Links.me("worker", name), (link, m) -> {}).start();
+    }
+
+    @Test
+    void workersGetWhatTheWorldStartsWith() throws Exception {
+        Path world = java.nio.file.Files.createDirectories(folder.resolve("server").resolve("world"));
+        java.nio.file.Files.write(world.resolve("level.dat"), new byte[] {1, 2, 3});
+        Message.World first = (Message.World) a.ask(new Message.LoadWorld()).get();
+        assertArrayEquals(new byte[] {1, 2, 3}, first.level());
+        assertEquals(16, first.id().length);
+        assertArrayEquals(first.id(), ((Message.World) b.ask(new Message.LoadWorld()).get()).id(), "It stays the same world");
     }
 
     private static Message save(long version, String text) {

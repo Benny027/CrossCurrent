@@ -12,8 +12,7 @@ import java.util.Map;
  * How data travels between the GUI and whatever feeds it. The feeder sends HEADER once, then a
  * snapshot every quarter second. The GUI sends commands back as text.
  *
- * <p>There is no login or encryption, so this is only for one computer. The real master connection
- * needs both (see docs/architecture.md).
+ * <p>The master sends it over a SecureConnection. The simulator doesn't, because it's only for one computer.
  */
 public final class Wire {
     public static final int PORT = 25590;

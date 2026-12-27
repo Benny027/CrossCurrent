@@ -3,7 +3,7 @@ package dev.crosscurrent.program;
 import dev.crosscurrent.core.Dimension;
 import dev.crosscurrent.core.LeaseSettings;
 import dev.crosscurrent.core.Region;
-import dev.crosscurrent.protocol.Address;
+import dev.crosscurrent.secure.Address;
 import java.io.IOException;
 import java.io.Reader;
 import java.io.StringReader;
@@ -15,6 +15,7 @@ import java.util.Properties;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * What's in crosscurrent.properties, the settings of one machine.
@@ -31,12 +32,13 @@ record Settings(Set<String> run, Address master, Address storage, Address player
             # Which parts run here: master, storage and gateway. All three can run in one program.
             run=master storage gateway
 
-            # Where the parts are. A part that runs here listens there, and the others look for it there.
-            # Only 127.0.0.1, this computer, works for now, because nothing between the machines is encrypted yet.
+            # Where the parts are. A part that runs here listens there, and the others look for it there. It can be
+            # 127.0.0.1, which is this computer, or an address in your home network. If crosscurrent.jar made this folder,
+            # change addresses in cluster.properties instead, because it writes them here again.
             master=127.0.0.1:25600
             storage=127.0.0.1:25601
 
-            # Where players join, and where the GUI connects. The GUI always uses port 25590 for now.
+            # Where players join, and where the GUI connects.
             players=127.0.0.1:25565
             gui=127.0.0.1:25590
 
@@ -58,6 +60,26 @@ record Settings(Set<String> run, Address master, Address storage, Address player
         } catch (IllegalArgumentException e) {
             throw new Problem("In " + file + ": " + e.getMessage());
         }
+    }
+
+    static boolean yes(Properties p, String key) {
+        String value = p.getProperty(key).strip();
+        if (!value.equals("yes") && !value.equals("no")) throw new IllegalArgumentException(key + " has to be yes or no");
+        return value.equals("yes");
+    }
+
+    /** Changes these lines and nothing else. Returns false if they were like that already. */
+    static boolean change(Path file, String between, Map<String, String> values) throws IOException {
+        String old = Files.readString(file);
+        String text = old;
+        for (var e : values.entrySet()) {
+            String line = e.getKey() + between + e.getValue();
+            Matcher now = Pattern.compile("(?m)^" + e.getKey() + "\\s*[=:].*$").matcher(text);
+            text = now.find() ? now.replaceFirst(Matcher.quoteReplacement(line)) : text + line + "\n";
+        }
+        if (text.equals(old)) return false;
+        Files.writeString(file, text);
+        return true;
     }
 
     /** What's missing in the file is like in the default. */

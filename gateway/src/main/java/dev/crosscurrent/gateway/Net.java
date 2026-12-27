@@ -1,5 +1,6 @@
 package dev.crosscurrent.gateway;
 
+import dev.crosscurrent.secure.SecureConnection;
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
 import java.io.ByteArrayOutputStream;
@@ -7,6 +8,7 @@ import java.io.Closeable;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.net.Socket;
@@ -33,7 +35,11 @@ final class Net implements Closeable {
     static final int COMPRESS_FROM = 256;
     private static final int BIGGEST = 1 << 23; // Minecraft's own limit.
 
-    private final Socket socket;
+    interface Silence { void set(int millis) throws IOException; }
+
+    private final Closeable connection;
+    private final Silence silence;
+    private final String address;
     private DataInputStream in;
     private OutputStream out;
     private volatile boolean compressed;
@@ -42,11 +48,23 @@ final class Net implements Closeable {
     /** Packets that were compressed before it was time to send them. */
     private final Map<byte[], byte[]> early = new IdentityHashMap<>();
 
+    /** A player's game. It gets encrypted later, the way Minecraft does that. */
     Net(Socket socket) throws IOException {
-        this.socket = socket;
+        this(socket, socket::setSoTimeout, socket.getInetAddress().getHostAddress(), socket.getInputStream(), socket.getOutputStream());
         socket.setTcpNoDelay(true);
-        in = new DataInputStream(new BufferedInputStream(socket.getInputStream(), 1 << 16));
-        out = new BufferedOutputStream(socket.getOutputStream(), 1 << 16);
+    }
+
+    /** A worker. */
+    Net(SecureConnection worker) {
+        this(worker, worker::silence, worker.otherHost(), worker.in(), worker.out());
+    }
+
+    private Net(Closeable connection, Silence silence, String address, InputStream in, OutputStream out) {
+        this.connection = connection;
+        this.silence = silence;
+        this.address = address;
+        this.in = new DataInputStream(new BufferedInputStream(in, 1 << 16));
+        this.out = new BufferedOutputStream(out, 1 << 16);
     }
 
     /** From here on everything is encrypted, both ways. Nothing may be waiting to be sent. */
@@ -140,7 +158,7 @@ final class Net implements Closeable {
     }
 
     String address() {
-        return socket.getInetAddress().getHostAddress();
+        return address;
     }
 
     byte[] read() throws IOException {
@@ -190,12 +208,12 @@ final class Net implements Closeable {
 
     /** How long the other side may be silent before reading fails. */
     void silence(int millis) throws IOException {
-        socket.setSoTimeout(millis);
+        silence.set(millis);
     }
 
     @Override
     public void close() {
-        try { socket.close(); } catch (IOException e) { /* Already closed. */ }
+        try { connection.close(); } catch (IOException e) { /* Already closed. */ }
     }
 
     static int varInt(ByteBuffer b) {

@@ -54,8 +54,9 @@ worker() { # name. The plugin does the rest when it starts.
     cp run/eula.txt "run/$1/eula.txt"
     [ -f "run/$1/server.properties" ] || printf '%s\n' "motd=CrossCurrent $1" gamemode=creative spawn-protection=0 view-distance=8 \
         simulation-distance=6 max-players=100 > "run/$1/server.properties"
-    (umask 077; printf '%s\n' "name: $1" "secret: '$(cat run/forwarding.txt)'" "address: 127.0.0.1:$(cluster_port "$1")" \
-        "players: 127.0.0.1:$(game_port "$1")" "master: 127.0.0.1:25600" "storage: 127.0.0.1:25601" > "run/$1/plugins/CrossCurrent/config.yml")
+    cp -p run/cluster.key "run/$1/cluster.key"
+    printf '%s\n' "name: $1" "address: 127.0.0.1:$(cluster_port "$1")" \
+        "players: 127.0.0.1:$(game_port "$1")" "master: 127.0.0.1:25600" "storage: 127.0.0.1:25601" > "run/$1/plugins/CrossCurrent/config.yml"
 }
 launch() { # part, folder, command...
     part=$1; folder=$2; shift 2
@@ -95,7 +96,9 @@ start)
     echo "Ready. Join localhost with Minecraft 1.21.11."
     [ -n "$old" ] || echo "The border between the workers is x = 0."
     ;;
-gui) $ROOT/gradlew -p $ROOT/gui -q --console=plain jar && java -jar $ROOT/gui/build/libs/crosscurrent-gui.jar ;;
+gui) # It looks for the key next to itself.
+    $ROOT/gradlew -p $ROOT/gui -q --console=plain jar && mkdir -p run/gui && cp -p run/cluster.key run/gui/ \
+        && replace $ROOT/gui/build/libs/crosscurrent-gui.jar run/gui/crosscurrent-gui.jar && java -jar run/gui/crosscurrent-gui.jar ;;
 status) for p in storage master worker-a worker-b worker-c gateway; do running $p && echo "$p runs" || echo "$p is off"; done ;;
 tell) running "$2" && echo "$3" > "run/$2.in" ;;
 check) shift

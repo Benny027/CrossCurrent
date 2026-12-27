@@ -1,12 +1,12 @@
 package dev.crosscurrent.protocol;
 
+import dev.crosscurrent.secure.SecureConnection;
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
 import java.io.Closeable;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
-import java.net.Socket;
 import java.nio.ByteBuffer;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -18,9 +18,7 @@ import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * One connection between two machines. Both sides can send messages and ask questions. Messages arrive in the
- * order they were sent.
- *
- * <p>There is no encryption or certificate yet, so it's only for one computer. The design requires both.
+ * order they were sent. It's always encrypted, and both sides have the same cluster key.
  */
 public final class Link implements Closeable {
     /** What to do with what the other side sends. These run on the connection's own thread, so they have to be quick. */
@@ -50,7 +48,7 @@ public final class Link implements Closeable {
 
     private static final Frame END = new Frame(MESSAGE, 0, null);
 
-    private final Socket socket;
+    private final SecureConnection connection;
     private final Handler handler;
     private final Message.Hello other;
     private final DataInputStream in;
@@ -62,8 +60,8 @@ public final class Link implements Closeable {
     private final AtomicLong bytes = new AtomicLong();
     private volatile boolean closed;
 
-    private Link(Socket socket, DataInputStream in, DataOutputStream out, Message.Hello other, Handler handler) {
-        this.socket = socket;
+    private Link(SecureConnection connection, DataInputStream in, DataOutputStream out, Message.Hello other, Handler handler) {
+        this.connection = connection;
         this.in = in;
         this.out = out;
         this.other = other;
@@ -71,12 +69,11 @@ public final class Link implements Closeable {
     }
 
     /** Says hello and waits for the other side to do the same. Nothing arrives before start(). */
-    public static Link open(Socket socket, Message.Hello me, Handler handler) throws IOException {
+    public static Link open(SecureConnection connection, Message.Hello me, Handler handler) throws IOException {
         try {
-            socket.setTcpNoDelay(true);
-            socket.setSoTimeout(SILENCE_MILLIS);
-            DataInputStream in = new DataInputStream(new BufferedInputStream(socket.getInputStream(), 1 << 16));
-            DataOutputStream out = new DataOutputStream(new BufferedOutputStream(socket.getOutputStream(), 1 << 16));
+            connection.silence(SILENCE_MILLIS);
+            DataInputStream in = new DataInputStream(new BufferedInputStream(connection.in(), 1 << 16));
+            DataOutputStream out = new DataOutputStream(new BufferedOutputStream(connection.out(), 1 << 16));
             // The format goes first and always looks the same, so it can be read even if everything else changed.
             byte[] hello = Codec.write(me);
             out.writeLong(me.format());
@@ -84,11 +81,11 @@ public final class Link implements Closeable {
             out.write(hello);
             out.flush();
             long format = in.readLong();
-            if (format != me.format()) throw new IOException("The other side is a different version of CrossCurrent");
-            if (!(Codec.read(ByteBuffer.wrap(read(in, 1 << 16))) instanceof Message.Hello other)) throw new IOException("It didn't say hello");
-            return new Link(socket, in, out, other, handler);
+            if (format != me.format()) throw new IOException("has a different version of CrossCurrent");
+            if (!(Codec.read(ByteBuffer.wrap(read(in, 1 << 16))) instanceof Message.Hello other)) throw new IOException("didn't say hello");
+            return new Link(connection, in, out, other, handler);
         } catch (IOException | RuntimeException e) {
-            socket.close();
+            connection.close();
             throw e;
         }
     }
@@ -103,6 +100,16 @@ public final class Link implements Closeable {
     /** Who's on the other side. */
     public Message.Hello other() {
         return other;
+    }
+
+    /** The other side's address. */
+    public String otherHost() {
+        return connection.otherHost();
+    }
+
+    /** Whether the other side is on this computer too. */
+    public boolean isHere() {
+        return connection.isHere();
     }
 
     public boolean isOpen() {
@@ -232,7 +239,7 @@ public final class Link implements Closeable {
         closed = true;
         outgoing.add(END);
         try {
-            socket.close();
+            connection.close();
         } catch (IOException e) {
             // Already closed.
         }

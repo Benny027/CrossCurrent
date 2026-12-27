@@ -4,8 +4,9 @@
 a folder for every machine and starts them.
 
 > [!WARNING]
-> **An early preview, not for a real server.** Everything runs on one computer and only that computer can join, because
-> nothing between the machines is encrypted yet.
+> **An early preview, not for a real server.** It only works on one computer or in your home network. Don't open its
+> ports to the internet. Running it on several computers hasn't been tried on real ones yet, only on one Mac that
+> pretended to be two.
 
 ## Start it
 
@@ -40,8 +41,41 @@ You need [Java 21](https://adoptium.net/temurin/releases/?version=21), Minecraft
 | `gui` | The GUI |
 | `paper` | The Paper download, used by all workers |
 
-Every folder has its own settings and logs, and only what its machine needs. Later, when machines can be on different
-computers, you'll be able to copy a folder to another one.
+Every folder has its own settings and logs, and only what its machine needs. That's why you can copy one to another
+computer.
+
+## Use more computers or VMs
+
+The computer where you ran the jar is the main one. This puts `worker-b` on another one:
+
+1. Find the address of both computers in your home network, like `192.168.1.20`. A VM needs one of its own, which is
+   usually called *bridged* networking. Addresses can start with `192.168.`, `10.`, or `172.16.` to `172.31.`.
+2. Turn everything off with `stop`. In `cluster.properties` on the main computer, fill in its own address and where the
+   worker is:
+
+   ```
+   address=192.168.1.20
+   elsewhere=worker-b=192.168.1.21
+   ```
+
+   To let others in your network join, also set `players=192.168.1.20:25565`.
+3. Start the jar on the main computer again. It writes the addresses into every folder, and says what belongs elsewhere.
+4. Copy the folder `worker-b` to the other computer. It needs Java 21 too.
+5. Open a terminal in that folder there, and run `java -jar crosscurrent.jar`. When it says **Joined the cluster**, it
+   gets its part of the land.
+
+Several go behind each other: `elsewhere=worker-b=192.168.1.21, worker-c=192.168.1.22`. The `gateway`, `storage` and
+`master` can be elsewhere in the same way, but only workers have been tried. The `gui` folder also works on another
+computer: copy it and open the jar in it.
+
+- **If it can't connect**, a firewall may block it. Both computers have to let Java accept connections.
+- **Only run each worker once.** If the same worker is on two computers, the second one is refused.
+- **After changing addresses**, start the main computer first. It says which folders have to be copied again.
+- **For a new version**, put the new `crosscurrent.jar` in the main folder and in every folder on another computer.
+- **Turning off the main computer** leaves the other workers on. They stop running land until it's back.
+
+`cluster.key` is what lets a machine in, and everything between the machines is encrypted with it. It's already in every
+folder.
 
 `cluster.properties` is for all of them together:
 
@@ -49,7 +83,10 @@ computers, you'll be able to copy a folder to another one.
 |---|---|
 | `workers` | How many Paper servers there are, from 1 to 10. Change it, start again, and the folder is made |
 | `worker-memory` | The most memory for each of them |
+| `worker-windows` | `yes` opens Paper's own window for each of them, with its console and players. Closing one turns that server off |
 | `players` | Where players join |
+| `address`, `elsewhere` | For [more computers](#use-more-computers-or-vms) |
+| `first-port` | The machines use the ports from this one to 40 higher |
 | `gamemode`, `seed`, `area`, `region-size` | What a new world is like. These only count the first time |
 
 To start over, turn everything off and delete the folder. **That deletes the world too.**
@@ -59,7 +96,9 @@ To start over, turn everything off and delete the folder. **That deletes the wor
 - **It has to be Paper 1.21.11 build 133.** The program downloads the right one and checks it.
 - **Paper warns about "offline mode"** in the workers' logs. That's right for a worker: the gateway checks the accounts,
   and the workers refuse everyone who doesn't come from there. Don't change it.
-- **Never share `forwarding.txt`** or a worker's `config.yml`. The secret in there lets someone join as any player.
+- **Never share `cluster.key`**, or a folder with it inside. Whoever has it and is in your network can change your world
+  and join as any player. If someone got it, turn everything off, delete it in the main folder, start again, and copy the
+  folders on other computers again.
 - **To use your own world**, let it make everything once, stop it, and replace `storage/world`. Delete `storage/journal`
   and `master/master.state` too. The world has to be from 1.21.11, and every chunk in the `area` has to exist already.
   Nobody has tried this yet, so use a copy.
@@ -67,11 +106,11 @@ To start over, turn everything off and delete the folder. **That deletes the wor
 ## Without the launcher
 
 Every machine can also run by itself: `java -jar crosscurrent.jar` in the folder `master`, `storage` or `gateway` runs
-only that one, and the workers are started like any Paper server. Start them in any order. Stop the workers before the
+only that one, and so it does in a worker's folder. Start them in any order. Stop the workers before the
 storage.
 
 A Paper server with only the [plugin](../platforms/paper) in it makes its own `plugins/CrossCurrent/config.yml`, and says
-what to fill in.
+what to fill in. It also needs the `cluster.key` of the others.
 
 ## Build it
 
@@ -83,6 +122,7 @@ start the [cluster test](../experiments/cluster-test) once before that.
 | `Start` | Says so if Java is too old |
 | `Main` | Finds out if it's the whole cluster or one machine, and runs that machine |
 | `Launcher` | Starts and stops all machines, shows what they say, and passes on what's typed |
+| `OneWorker` | Runs the worker in this folder, for example on another computer |
 | `Folders` | Makes the folders, and keeps CrossCurrent's jars in them up to date |
 | `MakeWorld` | Gets Paper, checks that it's the right file, and lets it make every chunk of the area |
 | `Window` | A terminal for when the jar was double-clicked |
@@ -90,6 +130,7 @@ start the [cluster test](../experiments/cluster-test) once before that.
 
 ## Not done yet
 
-- More than one computer: encryption, certificates, and a warning when a clock is off.
+- Trying it on real separate computers, and over the internet, which needs more protection.
+- Certificates, so that a single machine can be thrown out without a new key for all others.
 - Trying it on Windows and Linux.
 - More than one gateway.

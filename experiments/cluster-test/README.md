@@ -4,8 +4,8 @@ The whole of CrossCurrent running on one computer: a master, a storage program, 
 and the GUI. You join one normal Minecraft address and walk through one world that two servers run together.
 
 > [!WARNING]
-> **Only for one computer.** The machines don't check who they're talking to yet, and nothing between them is
-> encrypted. Everything only accepts connections from the same computer. Keep it that way.
+> **Only for one computer.** Everything here only accepts connections from the same computer. For more than one, use
+> [the one jar](../../program).
 
 This is for working on CrossCurrent. It builds everything from the code first, and can run the tests. To only play with it,
 use [the one jar](../../program), which does the same in any folder.
@@ -79,7 +79,7 @@ All 14 tests take about 6 minutes.
 | `loss` | 75 blocks placed nonstop, then a crash | Up to the last 0.9 seconds of building are lost. It depends on when it was saved last |
 | `freeze` | A worker hangs, and wakes up later | Its player goes on after about 10 seconds. The old worker can't break anything when it wakes up |
 | `restarts` | The master and the storage crash and come back | Players can go on building, nothing is lost |
-| `cheat` | Joining without the account, and going around the gateway | All refused |
+| `cheat` | Joining without the account, going around the gateway, and connecting to every machine without the right key | All refused |
 | `storm` | 6 players build while workers crash 3 times | Six different storms, 18 crashes: 5 of 291 blocks were lost, all placed less than 0.8 seconds before a crash. Nobody was disconnected |
 
 In the last full run, on a new world, there were 55 switches between workers, which took 32 ms on average and 79 ms at
@@ -91,6 +91,8 @@ showed them switching. They stayed connected when their worker was killed, and t
 Setting everything up in an empty folder took 74 seconds, with Gradle already there. All tests passed on that new world
 too. Two restarts from a patchwork of land, one of them with a third worker that didn't come back, both put the border
 back at x = 0.
+
+All 14 tests passed again with encryption between the machines, on a new world.
 
 **Good to know**
 

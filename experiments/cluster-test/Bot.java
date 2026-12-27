@@ -1,7 +1,8 @@
 package dev.crosscurrent.gateway;
 
 import com.sun.net.httpserver.HttpServer;
-import dev.crosscurrent.protocol.Address;
+import dev.crosscurrent.secure.Address;
+import dev.crosscurrent.secure.ClusterKey;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -64,6 +65,8 @@ final class Bot implements AutoCloseable {
     /** In milliseconds. */
     long longestSilence, blankTicks;
 
+    static final Path KEY = Path.of("run/cluster.key");
+
     static UUID uuid(String name) { return UUID.nameUUIDFromBytes(("Bot:" + name).getBytes(StandardCharsets.UTF_8)); }
 
     static String text(ByteBuffer b) { return new String(b.array(), b.position(), b.remaining(), StandardCharsets.UTF_8); }
@@ -88,7 +91,7 @@ final class Bot implements AutoCloseable {
         Thread.ofPlatform().daemon().start(() -> {
             try {
                 Gateway.run("gateway-bots", new Address("127.0.0.1", PORT), new Address("127.0.0.1", 25600), new Address("127.0.0.1", 25601),
-                        Files.readString(Path.of("run/forwarding.txt")).strip(), "http://127.0.0.1:" + mojang.getAddress().getPort());
+                        ClusterKey.read(KEY), "http://127.0.0.1:" + mojang.getAddress().getPort());
             } catch (IOException e) {
                 e.printStackTrace();
                 System.exit(1);

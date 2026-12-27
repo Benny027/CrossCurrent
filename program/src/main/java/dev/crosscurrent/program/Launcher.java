@@ -1,5 +1,6 @@
 package dev.crosscurrent.program;
 
+import dev.crosscurrent.secure.Address;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
@@ -15,9 +16,12 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 
-/** The whole cluster on one computer: makes every machine's folder, and runs what's in it as a program of its own. */
+/** Makes every machine's folder, and runs those that belong on this computer, each as a program of its own. */
 final class Launcher {
     private static final String HELP = """
               stop                    turns everything off
@@ -91,7 +95,8 @@ final class Launcher {
             boolean answer = !allStopping && System.nanoTime() - showUntil < 0;
             if (isWorker() && !answer && !line.contains("[CrossCurrent]") && !line.contains(" ERROR]") && !line.contains(" the game")) return;
             if (line.contains("Loading server plugin") || line.contains("abling CrossCurrent") || line.contains("] Compacted ")) return;
-            if (line.contains("Can't connect to port")) return; // It already said that it lost the connection.
+            // It already said that it lost the connection. Everything else, like another key, is worth knowing.
+            if (line.contains("Can't connect to ") && line.contains("Connection refused")) return;
             if (line.contains(" runs overworld.")) {
                 running++;
                 if (!everyoneReady) return;
@@ -129,15 +134,17 @@ final class Launcher {
     private volatile int running;
     private volatile Process gui;
 
+    private final ClusterSettings settings;
+
     private Launcher(ClusterSettings settings) {
+        this.settings = settings;
         String java = MakeWorld.java();
         // If this program is gone, the others notice and stop too.
         String launcher = "-Dcrosscurrent.launcher=" + ProcessHandle.current().pid();
         part("storage", "Storage ready", java, "-Xmx512M", launcher);
         part("master", "Master ready", java, "-Xmx256M", launcher);
         for (String worker : settings.workers()) {
-            add(new Machine(worker, "Joined the cluster", List.of(java, "-Xmx" + settings.memory(), launcher,
-                    "-DbundlerRepoDir=" + MakeWorld.JAR.toAbsolutePath().getParent(), "-jar", "paper.jar", "--nogui")));
+            add(new Machine(worker, "Joined the cluster", OneWorker.command(worker, settings.memory(), settings.windows(), MakeWorld.JAR.toAbsolutePath().getParent())));
         }
         part("gateway", "Gateway ready", java, "-Xmx512M", launcher);
     }
@@ -149,7 +156,12 @@ final class Launcher {
     }
 
     private void add(Machine m) {
-        machines.put(m.name, m);
+        if (settings.isHere(m.name)) machines.put(m.name, m);
+    }
+
+    /** Those of them that are on this computer. */
+    private List<Machine> here(String... names) {
+        return Stream.of(names).map(machines::get).filter(Objects::nonNull).toList();
     }
 
     /** Doesn't return, except when it can't start. */
@@ -158,21 +170,27 @@ final class Launcher {
         // The computer lets go of it when this stops, however it stops.
         if (lock.tryLock() == null) throw new Problem("CrossCurrent already runs in this folder. Look for its window.");
         MakeWorld.agree();
-        if (!Files.exists(ClusterSettings.FILE)) Files.writeString(ClusterSettings.FILE, ClusterSettings.DEFAULT);
+        if (Files.exists(ClusterSettings.FILE)) ClusterSettings.addNew(ClusterSettings.FILE);
+        else Files.writeString(ClusterSettings.FILE, ClusterSettings.DEFAULT);
         ClusterSettings settings = ClusterSettings.read(ClusterSettings.FILE);
-        Folders.make(settings);
+        Set<String> changed = Folders.make(settings);
         checkPorts(settings);
-        new Launcher(settings).start(settings);
+        new Launcher(settings).start(changed);
     }
 
     /** If the last run was cut off, its programs need a moment to notice. */
     private static void checkPorts(ClusterSettings settings) throws Exception {
-        for (var port : Folders.ports(settings)) {
-            for (int tries = 0; isTaken(port.getKey()); tries++) {
-                if (tries == 0) System.out.println("Port " + port.getKey() + " is still used. Waiting for a moment...");
+        List<Address> ports = new ArrayList<>();
+        if (settings.isHere("master")) ports.addAll(List.of(settings.master(), settings.gui()));
+        if (settings.isHere("storage")) ports.add(settings.storage());
+        for (String worker : settings.workers()) if (settings.isHere(worker)) ports.addAll(List.of(settings.worker(worker), settings.workerPlayers(worker)));
+        if (settings.isHere("gateway")) ports.add(settings.players());
+        for (Address at : ports) {
+            for (int tries = 0; isTaken(at); tries++) {
+                if (tries == 0) System.out.println("Port " + at.port() + " is still used. Waiting for a moment...");
                 if (tries == 20) {
-                    throw new Problem("Port " + port.getKey() + " is used by another program, maybe another Minecraft server. Close it, or change "
-                            + port.getValue() + ".");
+                    throw new Problem("Port " + at.port() + " is used by another program, maybe another Minecraft server. Close it, or change "
+                            + (at.equals(settings.players()) ? "players" : "first-port") + " in " + ClusterSettings.FILE + ".");
                 }
                 Thread.sleep(1_000);
             }
@@ -180,10 +198,10 @@ final class Launcher {
     }
 
     /** Listening there would sometimes work anyway, but then nobody knows which of the two players get. */
-    private static boolean isTaken(int port) {
-        for (String here : new String[] {"127.0.0.1", "::1"}) {
+    private static boolean isTaken(Address at) {
+        for (String here : new String[] {at.host(), "127.0.0.1", "::1"}) {
             try (Socket socket = new Socket()) {
-                socket.connect(new InetSocketAddress(here, port), 300);
+                socket.connect(new InetSocketAddress(here, at.port()), 300);
                 return true;
             } catch (IOException e) {
                 // Nobody's there.
@@ -192,19 +210,27 @@ final class Launcher {
         return false;
     }
 
-    private void start(ClusterSettings settings) throws Exception {
+    private void start(Set<String> changed) throws Exception {
+        for (var other : settings.elsewhere().entrySet()) {
+            System.out.println("\n" + other.getKey() + " belongs on " + other.getValue() + ". Start it there: copy the folder " + other.getKey()
+                    + " to that computer, and run java -jar crosscurrent.jar in it."
+                    + (changed.contains(other.getKey()) ? " If you copied it before, copy it again, because its settings changed." : ""));
+        }
         Runtime.getRuntime().addShutdownHook(new Thread(this::stopAll));
         System.out.println("Starting " + String.join(", ", machines.keySet()) + "...");
-        startAndWait(List.of(machines.get("storage"), machines.get("master")));
-        startAndWait(settings.workers().stream().map(machines::get).toList());
-        startAndWait(List.of(machines.get("gateway")));
-        // After a restart the master waits until the old leases are over.
-        int regions = regions();
-        for (int i = 0; i < START_SECONDS * 5 && running < regions; i++) Thread.sleep(200);
-        everyoneReady = true;
-        int port = Settings.read(Path.of("gateway").resolve(Main.SETTINGS)).players().port();
-        System.out.println("\nReady. Join localhost" + (port == 25565 ? "" : ":" + port) + " with Minecraft 1.21.11. Type help for the commands, or stop to turn it off.");
+        startAndWait(here("storage", "master"));
+        List<Machine> workers = here(settings.workers().toArray(new String[0]));
+        startAndWait(workers);
+        startAndWait(here("gateway"));
         listenToTyping();
+        if (workers.isEmpty()) System.out.println("Waiting for a worker on another computer...");
+        // After a restart the master waits until the old leases are over. Without a worker here, that depends on the others.
+        int regions = settings.isHere("master") ? regions() : 0;
+        for (int i = 0; running < regions && (workers.isEmpty() || i < START_SECONDS * 5); i++) Thread.sleep(200);
+        everyoneReady = true;
+        Address players = settings.players();
+        System.out.println("\nReady. Join " + (players.isOnlyThisComputer() ? "localhost" : players.host()) + (players.port() == 25565 ? "" : ":" + players.port())
+                + " with Minecraft 1.21.11. Type help for the commands, or stop to turn it off.");
         Thread.currentThread().join();
     }
 
@@ -230,11 +256,12 @@ final class Launcher {
         System.out.println("Stopping...");
         if (gui != null) gui.destroy(); // Without the master it would sound the alarm.
         try {
-            stop(List.of(machines.get("gateway")));
+            stop(here("gateway"));
             stop(machines.values().stream().filter(Machine::isWorker).toList());
-            stop(List.of(machines.get("master")));
-            stop(List.of(machines.get("storage")));
-            System.out.println("Everything is off");
+            stop(here("master"));
+            stop(here("storage"));
+            System.out.println(settings.elsewhere().isEmpty() ? "Everything is off"
+                    : "Everything here is off. " + String.join(", ", settings.elsewhere().keySet()) + " can stay on, and will connect again when you start this.");
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
@@ -261,11 +288,15 @@ final class Launcher {
 
     private void command(String line) throws IOException {
         String[] words = line.split(" +", 2);
-        Machine named = machines.get(words.length > 1 ? words[1] : "");
+        String name = words.length > 1 ? words[1] : "";
+        Machine named = machines.get(name);
+        Machine master = machines.get("master");
         if (line.equals("stop")) {
             System.exit(0);
+        } else if ((line.startsWith("/") || words[0].equals("stop") && name.startsWith("worker-")) && master == null) {
+            System.out.println("Type that where the master is, on " + settings.elsewhere().get("master"));
         } else if (line.startsWith("/")) {
-            machines.get("master").type(line);
+            master.type(line);
         } else if (line.equals("gui")) {
             if (gui != null && gui.isAlive()) {
                 System.out.println("The GUI is open already");
@@ -277,14 +308,19 @@ final class Launcher {
         } else if (words[0].equals("start") && named != null) {
             if (named.runs()) System.out.println(named.name + " is on already");
             else named.start();
+        } else if (words[0].equals("stop") && settings.workers().contains(name)) {
+            master.type("/machine shutdown " + name); // It waits until the players and the land are somewhere else.
         } else if (words[0].equals("stop") && named != null) {
-            // The master waits until its players and land are somewhere else.
-            if (named.isWorker()) machines.get("master").type("/machine shutdown " + named.name);
-            else named.askToStop();
+            named.askToStop();
+        } else if (words[0].matches("start|stop") && settings.elsewhere().containsKey(name)) {
+            System.out.println(name + " is on " + settings.elsewhere().get(name) + ", so do that there");
         } else if (words[0].equals("workers") && words.length > 1) {
             for (Machine m : machines.values()) if (m.isWorker()) m.type(words[1]);
+            for (var other : settings.elsewhere().entrySet()) if (other.getKey().startsWith("worker-")) System.out.println(other.getKey() + " is on " + other.getValue() + ", so type it there too");
         } else if (machines.containsKey(words[0]) && words.length > 1) {
             machines.get(words[0]).type(words[1]);
+        } else if (settings.elsewhere().containsKey(words[0]) && words.length > 1) {
+            System.out.println(words[0] + " is on " + settings.elsewhere().get(words[0]) + ", so type it there");
         } else {
             System.out.println(HELP);
         }

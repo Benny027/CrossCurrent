@@ -45,7 +45,7 @@ class SettingsTest {
     @Test
     void itSaysWhatIsWrong() {
         wrong("run=master worker", "run can only be");
-        wrong("master=192.168.1.5:25600", "nothing between the machines is encrypted".replace("nothing", "Nothing"));
+        wrong("master=8.8.8.8:25600", "The internet isn't allowed yet");
         wrong("storage=0.0.0.0:25601", "can only be 127.0.0.1");
         wrong("storage=25601", "like 127.0.0.1:25600");
         wrong("storage=127.0.0.1:70000", "like 127.0.0.1:25600");

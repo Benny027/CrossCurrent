@@ -35,7 +35,8 @@ class KilledTest {
             Process child = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
                     "-cp", System.getProperty("java.class.path"), KilledTest.class.getName(), folder.toString(), "" + (round + 1))
                     .redirectError(ProcessBuilder.Redirect.INHERIT).start();
-            CompletableFuture.delayedExecutor(500 + random.nextInt(900), TimeUnit.MILLISECONDS).execute(child::destroyForcibly);
+            // Through its handle, because the process itself would also close what it said before that was read.
+            CompletableFuture.delayedExecutor(500 + random.nextInt(900), TimeUnit.MILLISECONDS).execute(() -> child.toHandle().destroyForcibly());
             try (BufferedReader out = child.inputReader()) {
                 for (String line = out.readLine(); line != null; line = out.readLine()) {
                     if (!line.endsWith(";")) break; // It was killed in the middle of saying it.

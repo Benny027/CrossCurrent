@@ -8,6 +8,13 @@ version = Regex("NUMBER = (\\d+)")
     .find(file("src/main/java/dev/crosscurrent/link/Version.java").readText())!!.groupValues[1]
 
 // No outside libraries: the GUI uses only Swing, which comes with Java on Windows, macOS and Linux.
+// How machines connect safely is the same code everywhere.
+sourceSets.main {
+    java {
+        srcDir("../protocol/src/main/java")
+        include("dev/crosscurrent/gui/**", "dev/crosscurrent/link/**", "dev/crosscurrent/sim/**", "dev/crosscurrent/secure/**")
+    }
+}
 
 tasks.withType<JavaCompile> {
     options.release = 21

@@ -851,7 +851,7 @@ assertTrue(cluster.snapshot(-1).workers().stream().allMatch(w -> w.leases() > 11
         assertTrue(cluster.latestCue() == 0);
         cluster.cue(RED); // before the GUI opens, so it must not arrive
         try (SimulatorServer server = new SimulatorServer(cluster, 0)) {
-            NetworkSource gui = new NetworkSource(server.port());
+            NetworkSource gui = new NetworkSource(new dev.crosscurrent.secure.Address("127.0.0.1", server.port()), null);
             List<ClusterSnapshot.CueColor> heard = new java.util.concurrent.CopyOnWriteArrayList<>();
             gui.onUpdate(s -> {
                 if (s != null) s.newCues().forEach(cue -> heard.add(cue.color()));
@@ -874,7 +874,7 @@ assertTrue(cluster.snapshot(-1).workers().stream().allMatch(w -> w.leases() > 11
     void guiReadsTheSimulatorAndGoesBlankWithoutIt() throws Exception {
         SimulatorServer server = new SimulatorServer(cluster, 0);
         int port = server.port();
-        NetworkSource gui = new NetworkSource(port);
+        NetworkSource gui = new NetworkSource(new dev.crosscurrent.secure.Address("127.0.0.1", port), null);
         assertTrue(gui.snapshot() == null);
         gui.start();
         waitFor(() -> gui.snapshot() != null);

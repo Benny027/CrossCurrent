@@ -4,11 +4,13 @@ import dev.crosscurrent.core.ChunkPos;
 import dev.crosscurrent.core.Dimension;
 import dev.crosscurrent.core.Lease;
 import dev.crosscurrent.core.Region;
-import dev.crosscurrent.protocol.Address;
 import dev.crosscurrent.protocol.Link;
 import dev.crosscurrent.protocol.Links;
 import dev.crosscurrent.protocol.Message;
 import dev.crosscurrent.protocol.Vitals;
+import dev.crosscurrent.secure.Address;
+import dev.crosscurrent.secure.ClusterKey;
+import dev.crosscurrent.secure.Refusals;
 import java.io.Closeable;
 import java.io.IOException;
 import java.util.Comparator;
@@ -26,6 +28,8 @@ import java.util.concurrent.TimeUnit;
 /** What the gateway knows about the other machines: who's there, and who runs which land. */
 final class Cluster implements Link.Handler, Closeable {
     private final String name;
+    private final ClusterKey key;
+    private final Refusals refusals = new Refusals(System.out::println);
     private final ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor(Thread.ofPlatform().daemon().name("timer").factory());
     private final Map<UUID, Player> players = new ConcurrentHashMap<>();
     /** Connections to the workers. */
@@ -40,18 +44,19 @@ final class Cluster implements Link.Handler, Closeable {
     private volatile Message.RoutingMap map = new Message.RoutingMap(0, List.of(), List.of());
     private volatile boolean closed;
 
-    Cluster(String name, Address masterAddress, Address storageAddress) {
+    Cluster(String name, Address masterAddress, Address storageAddress, ClusterKey key) {
         this.name = name;
-        masterConnection = Links.keepConnected(masterAddress.host(), masterAddress.port(), this::me, this, link -> {
+        this.key = key;
+        masterConnection = Links.keepConnected(masterAddress, key, this::me, this, link -> {
             master = link;
             map = new Message.RoutingMap(0, map.leases(), map.workers()); // A new master may count from 0 again.
         }, () -> !closed);
-        storageConnection = Links.keepConnected(storageAddress.host(), storageAddress.port(), this::me, (link, message) -> {}, link -> storage = link, () -> !closed);
+        storageConnection = Links.keepConnected(storageAddress, key, this::me, (link, message) -> {}, link -> storage = link, () -> !closed);
         timer.scheduleWithFixedDelay(this::report, 1, 1, TimeUnit.SECONDS);
     }
 
     private Message.Hello me() {
-        return Links.me("gateway", name, 0, 0);
+        return Links.me("gateway", name);
     }
 
     private void report() {
@@ -148,6 +153,7 @@ final class Cluster implements Link.Handler, Closeable {
         String from = link.other().name();
         switch (message) {
             case Message.RoutingMap m -> map(m);
+            case Message.Refused r -> refusals.add("the master", "says: " + r.why());
             // These can take a while, and this thread has other messages to read.
             case Message.Move m -> withPlayer(m.player(), p -> p.move(from, m.worker()));
             case Message.MoveFailed m -> withPlayer(m.player(), p -> p.staysAt(from));
@@ -177,7 +183,7 @@ final class Cluster implements Link.Handler, Closeable {
             now.add(w.name());
             if (connecting.containsKey(w.name())) continue;
             wanted.add(w.name());
-            connecting.put(w.name(), Links.keepConnected(w.host(), w.port(), this::me, this, link -> {
+            connecting.put(w.name(), Links.keepConnected(new Address(w.host(), w.port()), key, this::me, this, link -> {
                 links.put(w.name(), link);
                 System.out.println("Connected to " + w.name());
             }, () -> !closed && wanted.contains(w.name())));

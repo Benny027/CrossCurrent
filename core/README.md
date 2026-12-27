@@ -12,6 +12,7 @@ No Minecraft or loader code lives here, so it can be reused by every platform.
 | `LeaseTable` | The master's list: grants, renewals, expiry and scheduled changes, with no gaps or overlaps |
 | `HeldLeases` | A worker's list: what it may run right now, even when messages are late or lost |
 | `Change` | A split, merge, border shift or move that happens all at once or not at all |
+| `SharedClock` | The master's time on another machine, and how exact it is |
 | `SaveGuard` | Storage's check that rejects saves from an old lease |
 
 Nothing here uses the network, files or the clock. Other modules pass the time in.

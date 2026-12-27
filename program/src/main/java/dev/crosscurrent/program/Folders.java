@@ -1,55 +1,65 @@
 package dev.crosscurrent.program;
 
+import dev.crosscurrent.secure.ClusterKey;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URISyntaxException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
 
 /**
  * A folder for every machine, with everything in it that the machine needs. What's in there already stays, except for
- * CrossCurrent's own jars: those are always as new as the one that's running.
+ * CrossCurrent's own jars, the cluster key, and what cluster.properties says about where everything is.
  */
 final class Folders {
-    private static final int FIRST_WORKER_PORT = 25_611;
-    private static final int FIRST_PLAYER_PORT = 25_621;
     private static final String PLUGIN = "crosscurrent-worker.jar";
     private static final String GUI = "crosscurrent-gui.jar";
     static final Path GUI_JAR = Path.of("gui", GUI);
+    private static final Path KEY = Path.of(ClusterKey.FILE);
 
     private Folders() {}
 
-    static void make(ClusterSettings settings) throws Exception {
+    /** Returns the machines that had other settings before, so copies on other computers are old now. */
+    static Set<String> make(ClusterSettings settings) throws Exception {
         MakeWorld.paper();
-        machine("master", settings);
-        machine("storage", settings);
-        machine("gateway", settings);
+        if (!Files.exists(KEY)) ClusterKey.random().write(KEY);
+        ClusterKey key = ClusterKey.read(KEY);
+        Set<String> changed = new TreeSet<>();
+        for (String name : List.of("master", "storage", "gateway")) if (machine(name, key, settings)) changed.add(name);
+        for (String name : settings.workers()) if (worker(name, key, settings)) changed.add(name);
         inside(GUI, GUI_JAR);
-        String secret = Main.secret(Path.of("gateway"));
-        for (int i = 0; i < settings.workers().size(); i++) worker(settings.workers().get(i), i, secret, settings);
+        key(key, GUI_JAR.getParent());
+        lines(GUI_JAR.resolveSibling("gui.properties"), "# Where the master is. This folder also works on another computer in your home network.\n", "=", Map.of("master", settings.gui().toString()));
         MakeWorld.world(settings.world(), settings.seed());
+        return changed;
     }
 
     /** One that only needs crosscurrent.jar. Its settings say which part it is. */
-    private static void machine(String name, ClusterSettings settings) throws IOException, Problem {
+    private static boolean machine(String name, ClusterKey key, ClusterSettings settings) throws IOException, Problem {
         Path folder = Files.createDirectories(Path.of(name));
         Path file = folder.resolve(Main.SETTINGS);
-        if (!Files.exists(file)) {
+        boolean made = !Files.exists(file);
+        if (made) {
             Properties p = settings.all();
-            Files.writeString(file, Settings.text(Map.of("run", name, "storage-folder", ".", "players", p.getProperty("players"),
-                    "area", p.getProperty("area"), "region-size", p.getProperty("region-size"))));
+            Files.writeString(file, Settings.text(Map.of("run", name, "storage-folder", ".", "area", p.getProperty("area"), "region-size", p.getProperty("region-size"))));
             System.out.println("Made the folder " + name);
         }
         update(Files.readAllBytes(ownJar()), folder.resolve("crosscurrent.jar"));
+        boolean changed = key(key, folder);
+        changed |= Settings.change(file, "=", Map.of("master", settings.master().toString(), "storage", settings.storage().toString(),
+                "players", settings.players().toString(), "gui", settings.gui().toString()));
+        return changed && !made;
     }
 
-    private static void worker(String name, int number, String secret, ClusterSettings settings) throws IOException, Problem {
+    private static boolean worker(String name, ClusterKey key, ClusterSettings settings) throws IOException, Problem {
         Path folder = Path.of(name);
         Path plugins = Files.createDirectories(folder.resolve("plugins"));
         Path paper = folder.resolve("paper.jar");
@@ -58,32 +68,41 @@ final class Folders {
             Files.copy(MakeWorld.JAR, part, StandardCopyOption.REPLACE_EXISTING);
             Files.move(part, paper, StandardCopyOption.ATOMIC_MOVE);
         }
-        inside(PLUGIN, plugins.resolve(PLUGIN));
+        plugin(folder);
+        update(Files.readAllBytes(ownJar()), folder.resolve("crosscurrent.jar"));
         if (!Files.exists(folder.resolve(MakeWorld.EULA))) Files.copy(MakeWorld.EULA, folder.resolve(MakeWorld.EULA));
         if (!Files.exists(folder.resolve("server.properties"))) {
             Files.writeString(folder.resolve("server.properties"), "motd=CrossCurrent " + name + "\ngamemode=" + settings.gamemode()
                     + "\nspawn-protection=0\nview-distance=8\nsimulation-distance=6\nmax-players=100\n");
         }
         Path config = plugins.resolve("CrossCurrent").resolve("config.yml");
-        if (!Files.exists(config)) {
-            Files.createDirectories(config.getParent());
-            Main.writePrivately(config, """
-                    # This server as one worker of CrossCurrent. Restart it after changing something.
-                    name: %s
+        boolean made = !Files.exists(config);
+        if (made) System.out.println("Made the folder " + name);
+        Files.createDirectories(config.getParent());
+        boolean changed = key(key, folder);
+        changed |= lines(folder.resolve(Main.SETTINGS), OneWorker.DEFAULT, "=", Map.of("memory", settings.memory(), "window", settings.windows() ? "yes" : "no"));
+        changed |= lines(config, """
+                # This server as one worker of CrossCurrent. The addresses come from cluster.properties, so change them there.
+                """, ": ", new TreeMap<>(Map.of("name", name, "address", settings.worker(name).toString(), "players", settings.workerPlayers(name).toString(),
+                "master", settings.master().toString(), "storage", settings.storage().toString())));
+        return changed && !made;
+    }
 
-                    # The same text as in gateway/forwarding.txt. Keep it to yourself, because whoever has it can join as anyone.
-                    secret: '%s'
+    /** For the folder of a worker. */
+    static void plugin(Path folder) throws IOException, Problem {
+        inside(PLUGIN, Files.createDirectories(folder.resolve("plugins")).resolve(PLUGIN));
+    }
 
-                    # Where the other machines reach this worker, and where the gateway sends players.
-                    address: 127.0.0.1:%d
-                    players: 127.0.0.1:%d
+    private static boolean lines(Path file, String start, String between, Map<String, String> lines) throws IOException {
+        if (!Files.exists(file)) Files.writeString(file, start);
+        return Settings.change(file, between, lines);
+    }
 
-                    # Where the master and the storage are.
-                    master: 127.0.0.1:25600
-                    storage: 127.0.0.1:25601
-                    """.formatted(name, secret, FIRST_WORKER_PORT + number, FIRST_PLAYER_PORT + number));
-            System.out.println("Made the folder " + name);
-        }
+    private static boolean key(ClusterKey key, Path folder) throws IOException {
+        Path file = folder.resolve(ClusterKey.FILE);
+        if (Files.exists(file) && Files.mismatch(file, KEY) == -1) return false;
+        key.write(file);
+        return true;
     }
 
     /** The plugin and the GUI are inside this jar, so there's only one to download. */
@@ -110,31 +129,5 @@ final class Folders {
             // Said below.
         }
         throw new Problem("This only works from crosscurrent.jar");
-    }
-
-    /** Every port that the machines listen on, with the file that says so. */
-    static List<Map.Entry<Integer, String>> ports(ClusterSettings settings) throws IOException, Problem {
-        List<Map.Entry<Integer, String>> ports = new ArrayList<>();
-        for (String name : List.of("master", "storage", "gateway")) {
-            Path file = Path.of(name).resolve(Main.SETTINGS);
-            Settings s = Settings.read(file);
-            switch (name) {
-                case "master" -> {
-                    ports.add(Map.entry(s.master().port(), "master in " + file));
-                    ports.add(Map.entry(s.gui().port(), "gui in " + file));
-                }
-                case "storage" -> ports.add(Map.entry(s.storage().port(), "storage in " + file));
-                default -> ports.add(Map.entry(s.players().port(), "players in " + file));
-            }
-        }
-        for (String name : settings.workers()) {
-            Path file = Path.of(name, "plugins", "CrossCurrent", "config.yml");
-            for (String line : Files.readAllLines(file)) {
-                if (line.matches("(address|players): *\\S+:\\d+ *")) {
-                    ports.add(Map.entry(Integer.parseInt(line.substring(line.lastIndexOf(':') + 1).strip()), line.substring(0, line.indexOf(':')) + " in " + file));
-                }
-            }
-        }
-        return ports;
     }
 }

@@ -2,6 +2,9 @@ package dev.crosscurrent.gateway;
 
 import dev.crosscurrent.link.ClusterSnapshot;
 import dev.crosscurrent.link.Wire;
+import dev.crosscurrent.secure.Address;
+import dev.crosscurrent.secure.ClusterKey;
+import dev.crosscurrent.secure.SecureConnection;
 import java.io.BufferedInputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
@@ -18,7 +21,7 @@ import java.util.function.BooleanSupplier;
 final class Tests {
     private static int problems;
     /** Connected the same way as the real GUI. */
-    private static Socket gui;
+    private static SecureConnection gui;
     private static volatile ClusterSnapshot cluster;
     private static final List<String> log = Collections.synchronizedList(new ArrayList<>());
 
@@ -87,8 +90,8 @@ final class Tests {
     }
 
     private static void watchCluster() throws IOException {
-        gui = new Socket(InetAddress.getLoopbackAddress(), Wire.PORT);
-        DataInputStream in = new DataInputStream(new BufferedInputStream(gui.getInputStream()));
+        gui = SecureConnection.connect(new Address("127.0.0.1", Wire.PORT), ClusterKey.read(Bot.KEY), SecureConnection.GUI);
+        DataInputStream in = new DataInputStream(new BufferedInputStream(gui.in()));
         if (in.readInt() != Wire.HEADER) throw new IOException("The master and this test are different versions");
         Thread.ofPlatform().daemon().start(() -> {
             try {
@@ -104,7 +107,7 @@ final class Tests {
     }
 
     static void type(String command) throws IOException {
-        new DataOutputStream(gui.getOutputStream()).writeUTF(command);
+        new DataOutputStream(gui.out()).writeUTF(command);
     }
 
     static String workerOf(String player) {
@@ -406,9 +409,20 @@ final class Tests {
         if (Net.id(net.read()) != 1) throw new IllegalStateException("Expected an encryption request");
         refused("skipping the login", net);
 
+        ClusterKey key = ClusterKey.read(Bot.KEY);
+        for (int port : List.of(25590, 25600, 25601, 25611, 25612, 25621, 25622)) {
+            net = new Net(new Socket(InetAddress.getLoopbackAddress(), port));
+            hello(net);
+            net.send(new byte[64]); // Together that's enough for something that expects a key.
+            refused("port " + port + " without a key", net);
+            Address at = new Address("127.0.0.1", port);
+            check("port " + port + " refuses another key", !opens(at, ClusterKey.random(), port == 25590 ? SecureConnection.GUI : port > 25620 ? SecureConnection.PLAYERS : SecureConnection.MACHINES));
+            check("port " + port + " refuses the right key for something else", !opens(at, key, port > 25620 ? SecureConnection.MACHINES : SecureConnection.PLAYERS));
+        }
+
         for (int port : List.of(25621, 25622)) {
             for (byte[] secret : new byte[][] {null, "a guess that's long enough to be one".getBytes()}) {
-                net = new Net(new Socket(InetAddress.getLoopbackAddress(), port));
+                net = new Net(SecureConnection.connect(new Address("127.0.0.1", port), key, SecureConnection.PLAYERS));
                 hello(net);
                 ByteBuffer question = ByteBuffer.wrap(net.read());
                 if (Net.varInt(question) != 4) { check("the worker on port " + port + " asks who it is", false); continue; }
@@ -417,6 +431,14 @@ final class Tests {
                 net.send(answer.done());
                 refused("straight to the worker on port " + port + (secret == null ? "" : " with a wrong signature"), net);
             }
+        }
+    }
+
+    private static boolean opens(Address at, ClusterKey key, String use) {
+        try (SecureConnection c = SecureConnection.connect(at, key, use)) {
+            return true;
+        } catch (IOException e) {
+            return false;
         }
     }
 

@@ -3,14 +3,14 @@ package dev.crosscurrent.paper;
 import dev.crosscurrent.protocol.Link;
 import dev.crosscurrent.protocol.Links;
 import dev.crosscurrent.protocol.Message;
+import dev.crosscurrent.secure.ClusterKey;
+import dev.crosscurrent.secure.SecureConnection;
 import io.papermc.paper.plugin.bootstrap.BootstrapContext;
 import io.papermc.paper.plugin.bootstrap.PluginBootstrap;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.Reader;
 import java.io.Writer;
-import java.net.InetSocketAddress;
-import java.net.Socket;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
@@ -27,6 +27,8 @@ import org.bukkit.configuration.file.YamlConfiguration;
  * to change anything in Paper's files.
  */
 public final class WorkerSetup implements PluginBootstrap {
+    /** Next to paper.jar, like in the folders of the other machines. */
+    static final Path KEY = Path.of(ClusterKey.FILE);
     private static final int WAIT_SECONDS = 30;
     /** So Paper doesn't take a file with only a few settings for one from an old version. */
     private static final int PAPER_CONFIG_VERSION = 31;
@@ -46,7 +48,7 @@ public final class WorkerSetup implements PluginBootstrap {
             setUp(context);
         } catch (Stop | IllegalArgumentException | IOException e) {
             // Going on would mean a server with its own world, and that's worse than none.
-            String why = e instanceof Stop ? e.getMessage() : e instanceof IOException ? e.toString()
+            String why = e instanceof Stop || e instanceof IOException && e.getClass() == IOException.class ? e.getMessage() : e instanceof IOException ? e.toString()
                     : "In " + context.getDataDirectory().resolve(WorkerSettings.FILE) + ": " + e.getMessage();
             context.getLogger().error(why);
             System.exit(1);
@@ -59,24 +61,27 @@ public final class WorkerSetup implements PluginBootstrap {
         if (!Files.exists(config)) {
             Files.createDirectories(folder);
             try (InputStream template = WorkerSetup.class.getResourceAsStream("/" + WorkerSettings.FILE)) {
-                writePrivately(config, new String(template.readAllBytes()));
+                Files.write(config, template.readAllBytes());
             }
         }
         WorkerSettings settings = WorkerSettings.read(folder);
         if (settings == null) {
-            String next = "Fill in " + config + ", then start this server again. It becomes a worker then.";
+            String next = "Fill in " + config + ", and copy " + KEY + " from the folder of another machine into this one. Then start this server again.";
             if (agreedToEula()) throw new Stop(next);
             context.getLogger().warn(next);
         }
         // Without it, Paper makes eula.txt, explains it and stops. That's before it makes a world.
         if (!agreedToEula()) return;
+        settings.address().checkIsHere("address");
+        settings.players().checkIsHere("players");
+        ClusterKey key = ClusterKey.read(KEY);
 
         Properties server = new Properties();
         Path serverFile = Path.of("server.properties");
         if (Files.exists(serverFile)) try (Reader in = Files.newBufferedReader(serverFile)) {
             server.load(in);
         }
-        world(Path.of(server.getProperty("level-name", "world")), settings, context);
+        world(Path.of(server.getProperty("level-name", "world")), settings, key, context);
 
         List<String> changed = new ArrayList<>();
         Map<String, String> right = Map.of(
@@ -95,7 +100,7 @@ public final class WorkerSetup implements PluginBootstrap {
         }
         yaml(Path.of("bukkit.yml"), Map.of("settings.allow-end", false, "ticks-per.autosave", 0), changed);
         yaml(Path.of("config", "paper-global.yml"), Map.of(
-                "proxies.velocity.enabled", true, "proxies.velocity.online-mode", true, "proxies.velocity.secret", settings.secret(),
+                "proxies.velocity.enabled", true, "proxies.velocity.online-mode", true, "proxies.velocity.secret", key.forPlayers(),
                 // Someone who crosses a border needs all the chunks at once.
                 "chunk-loading-basic.player-max-chunk-generate-rate", -1.0, "chunk-loading-basic.player-max-chunk-load-rate", -1.0,
                 "chunk-loading-basic.player-max-chunk-send-rate", -1.0,
@@ -109,8 +114,8 @@ public final class WorkerSetup implements PluginBootstrap {
     }
 
     /** The seed, the start and the rules have to be the same on every worker. The chunks come from the storage later. */
-    private static void world(Path folder, WorkerSettings settings, BootstrapContext context) throws IOException, Stop {
-        Message.World world = ask(settings, context);
+    private static void world(Path folder, WorkerSettings settings, ClusterKey key, BootstrapContext context) throws IOException, Stop {
+        Message.World world = ask(settings, key, context);
         Path id = folder.resolve("uid.dat");
         if (Files.exists(id) && java.util.Arrays.equals(Files.readAllBytes(id), world.id())) return;
         Path chunks = folder.resolve("region");
@@ -125,13 +130,13 @@ public final class WorkerSetup implements PluginBootstrap {
         Files.write(id, world.id()); // Last, because it says that the other one is right.
     }
 
-    private static Message.World ask(WorkerSettings settings, BootstrapContext context) throws Stop {
+    private static Message.World ask(WorkerSettings settings, ClusterKey key, BootstrapContext context) throws Stop {
         String problem = "";
+        boolean refused = false;
         for (int second = 0; second < WAIT_SECONDS; second++) {
             try {
-                Socket socket = new Socket();
-                socket.connect(new InetSocketAddress(settings.storage().host(), settings.storage().port()), 2_000);
-                try (Link link = Link.open(socket, Links.me("setup", settings.name() + "-setup", 0, 0), (l, m) -> {}).start()) {
+                SecureConnection storage = SecureConnection.connect(settings.storage(), key, SecureConnection.MACHINES);
+                try (Link link = Link.open(storage, Links.me("setup", settings.name() + "-setup"), (l, m) -> {}).start()) {
                     return (Message.World) link.ask(new Message.LoadWorld()).get(10, TimeUnit.SECONDS);
                 }
             } catch (InterruptedException e) {
@@ -139,6 +144,9 @@ public final class WorkerSetup implements PluginBootstrap {
                 break;
             } catch (Exception e) {
                 problem = String.valueOf(e.getMessage());
+                // Once could also mean that the storage was just stopping.
+                if (refused && e instanceof SecureConnection.Refused) throw new Stop("Can't join the storage at " + settings.storage() + ". " + problem + ".");
+                refused = e instanceof SecureConnection.Refused;
             }
             if (second == 0) context.getLogger().info("Waiting for the storage at {}", settings.storage());
             try {
@@ -147,7 +155,7 @@ public final class WorkerSetup implements PluginBootstrap {
                 break;
             }
         }
-        throw new Stop("Can't reach the storage at " + settings.storage() + " (" + problem + "). Start crosscurrent.jar first.");
+        throw new Stop("Can't reach the storage at " + settings.storage() + " (" + problem + "). Start it first. If it runs, check the address, and whether a firewall blocks it.");
     }
 
     private static void yaml(Path file, Map<String, Object> right, List<String> changed) throws IOException {

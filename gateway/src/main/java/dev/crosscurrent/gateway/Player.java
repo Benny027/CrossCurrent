@@ -2,9 +2,10 @@ package dev.crosscurrent.gateway;
 
 import dev.crosscurrent.core.Dimension;
 import dev.crosscurrent.protocol.Message;
+import dev.crosscurrent.secure.Address;
+import dev.crosscurrent.secure.ClusterKey;
+import dev.crosscurrent.secure.SecureConnection;
 import java.io.IOException;
-import java.net.InetSocketAddress;
-import java.net.Socket;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
@@ -58,11 +59,9 @@ final class Player {
         /** The worker is done with the player, so when the connection ends nothing is wrong. */
         boolean over;
 
-        Backend(Message.Worker worker) throws IOException {
+        Backend(Message.Worker worker, ClusterKey key) throws IOException {
             this.worker = worker;
-            Socket socket = new Socket();
-            socket.connect(new InetSocketAddress(worker.host(), worker.gamePort()), 2_000);
-            net = new Net(socket);
+            net = new Net(SecureConnection.connect(new Address(worker.host(), worker.gamePort()), key, SecureConnection.PLAYERS));
         }
 
         String name() {
@@ -386,7 +385,7 @@ final class Player {
             Optional<Message.Spot> spot = gateway.cluster.lastSpot(account.uuid());
             Message.Worker worker = gateway.cluster.workerAt(spot.map(Message.Spot::x).orElse(0.0), spot.map(Message.Spot::z).orElse(0.0))
                     .orElseThrow(() -> new IOException("There's no worker"));
-            Backend first = new Backend(worker);
+            Backend first = new Backend(worker, gateway.key);
             lock.lock();
             try {
                 now = first;
@@ -572,7 +571,7 @@ final class Player {
         Thread.ofVirtual().start(() -> {
             Backend b;
             try {
-                b = new Backend(worker);
+                b = new Backend(worker, gateway.key);
             } catch (IOException e) {
                 failed(worker.name(), e);
                 return;

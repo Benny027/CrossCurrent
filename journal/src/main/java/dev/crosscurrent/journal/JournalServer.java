@@ -2,11 +2,13 @@ package dev.crosscurrent.journal;
 
 import dev.crosscurrent.core.Lease;
 import dev.crosscurrent.core.Region;
-import dev.crosscurrent.protocol.Address;
 import dev.crosscurrent.protocol.Link;
 import dev.crosscurrent.protocol.Links;
 import dev.crosscurrent.protocol.Message;
 import dev.crosscurrent.protocol.Vitals;
+import dev.crosscurrent.secure.Address;
+import dev.crosscurrent.secure.ClusterKey;
+import dev.crosscurrent.secure.Refusals;
 import java.io.Closeable;
 import java.io.IOException;
 import java.net.ServerSocket;
@@ -32,10 +34,14 @@ public final class JournalServer implements Link.Handler, Closeable {
     private static final long COMPACT_EVERY_SECONDS = 30;
     private static final long CHECK_SEAL_MILLIS = 5;
     private static final int LAST_SAVES_SECONDS = 30;
+    /** Workers save every second. */
+    private static final long ONE_MORE_SAVE_MILLIS = 2_000;
     /** Someone who's gone for this long has crashed, and isn't only connecting again. */
     private static final long GONE_NANOS = 1_000_000_000;
 
     private final String name;
+    private final Address at;
+    private final ClusterKey key;
     private final Path world;
     private final Journal journal;
     private final Players players;
@@ -59,15 +65,17 @@ public final class JournalServer implements Link.Handler, Closeable {
     private volatile boolean closed;
 
     /** Server is a folder with a normal Paper world in it. */
-    public JournalServer(Path folder, Path server, String name, int port) throws IOException {
+    public JournalServer(Path folder, Path server, String name, Address at, ClusterKey key) throws IOException {
         this.name = name;
+        this.at = at;
+        this.key = key;
         world = server.resolve("world");
         journal = new Journal(folder, WorldFiles.paper(server, "world"));
         players = new Players(world, folder);
         Journal.Recovery r = journal.recovery();
         log("Opened the journal: " + r.savedChunks() + " saves waiting to be compacted" + (r.cutOff().isEmpty() ? "" : ", one unfinished save was cut off"));
         disk.scheduleWithFixedDelay(this::compact, COMPACT_EVERY_SECONDS, COMPACT_EVERY_SECONDS, TimeUnit.SECONDS);
-        listener = Links.listen(port, () -> Links.me("storage", name, port, 0), this, links::add);
+        listener = Links.listen(at, key, () -> Links.me("storage", name, at, 0), this, links::add);
     }
 
     /** Which port it listens on. */
@@ -216,18 +224,23 @@ public final class JournalServer implements Link.Handler, Closeable {
 
     /** Tells the master how it's going, for the GUI. */
     public void reportTo(Address master) {
-        Links.keepConnected(master.host(), master.port(), () -> Links.me("storage", name, port(), 0), (link, message) -> {}, this::report, () -> !closed);
+        Refusals refusals = new Refusals(JournalServer::log);
+        Links.keepConnected(master, key, () -> Links.me("storage", name, at, 0), (link, message) -> {
+            if (message instanceof Message.Refused r) refusals.add("the master", "says: " + r.why());
+        }, this::report, () -> !closed);
     }
 
     /**
-     * For when the program stops. If everything is turned off at once, the workers still have to save, so it waits for
-     * them. Then it moves everything into the world folder, for backups and other tools.
+     * For when the program stops. If everything on this computer is turned off at once, its workers still have to save, so
+     * it waits for them. Those on other computers go on without it, and connect again later. Then it moves everything into
+     * the world folder, for backups and other tools.
      */
     public void finish() {
         try {
-            List<String> workers = connectedWorkers();
-            if (!workers.isEmpty()) log("Waiting for the last saves of " + String.join(" and ", workers));
-            for (int i = 0; i < LAST_SAVES_SECONDS * 10 && !connectedWorkers().isEmpty(); i++) Thread.sleep(100);
+            List<String> here = connectedWorkers(true);
+            if (!here.isEmpty()) log("Waiting for the last saves of " + String.join(" and ", here));
+            for (int i = 0; i < LAST_SAVES_SECONDS * 10 && !connectedWorkers(true).isEmpty(); i++) Thread.sleep(100);
+            if (!connectedWorkers(false).isEmpty()) Thread.sleep(ONE_MORE_SAVE_MILLIS);
             compact();
             close();
             log("Closed the journal");
@@ -238,8 +251,8 @@ public final class JournalServer implements Link.Handler, Closeable {
         }
     }
 
-    private List<String> connectedWorkers() {
-        return links.stream().map(Link::other).filter(o -> o.role().equals("worker")).map(Message.Hello::name).sorted().toList();
+    private List<String> connectedWorkers(boolean here) {
+        return links.stream().filter(l -> l.isHere() == here).map(Link::other).filter(o -> o.role().equals("worker")).map(Message.Hello::name).sorted().toList();
     }
 
     private void report(Link master) {

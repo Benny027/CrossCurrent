@@ -23,6 +23,9 @@ gradle-app.setting
 *.iml
 .DS_Store
 run/
+# Whoever has it is a part of the cluster.
+cluster.key
+forwarding.txt
 *.jar
 !**/gradle/wrapper/gradle-wrapper.jar
 out/

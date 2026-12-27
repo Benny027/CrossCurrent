@@ -2,6 +2,7 @@ package dev.crosscurrent.protocol;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import dev.crosscurrent.secure.*;
 import java.io.*;
 import java.net.*;
 import java.util.*;
@@ -23,11 +24,16 @@ class LinkTest {
     };
     private final Link.Handler quiet = (link, m) -> {};
     private final BlockingQueue<Link> servers = new LinkedBlockingQueue<>();
+    private final ClusterKey key = ClusterKey.random();
     private ServerSocket server;
 
+    private SecureConnection knock(ClusterKey with) throws IOException {
+        return SecureConnection.connect(new Address("127.0.0.1", server.getLocalPort()), with, SecureConnection.MACHINES);
+    }
+
     private Link connect() throws IOException {
-        server = Links.listen(0, () -> Links.me("master", "m", 1, 0), echo, servers::add);
-        return Link.open(new Socket(InetAddress.getLoopbackAddress(), server.getLocalPort()), Links.me("worker", "w", 2, 3), quiet).start();
+        server = Links.listen(new Address("127.0.0.1", 0), key, () -> Links.me("master", "m", new Address("127.0.0.1", 1), 0), echo, servers::add);
+        return Link.open(knock(key), Links.me("worker", "w", new Address("127.0.0.1", 2), 3), quiet).start();
     }
 
     @AfterEach
@@ -62,7 +68,15 @@ class LinkTest {
     void anotherVersionIsRefused() throws Exception {
         connect();
         Message.Hello old = new Message.Hello(Codec.FORMAT + 1, "worker", "old", "127.0.0.1", 0, 0);
-        assertThrows(IOException.class, () -> Link.open(new Socket(InetAddress.getLoopbackAddress(), server.getLocalPort()), old, quiet));
+        assertThrows(IOException.class, () -> Link.open(knock(key), old, quiet));
+    }
+
+    @Test
+    void withoutTheKeyNobodyEvenGetsAName() throws Exception {
+        connect();
+        servers.take();
+        assertThrows(IOException.class, () -> knock(ClusterKey.random()));
+        assertNull(servers.poll(200, TimeUnit.MILLISECONDS));
     }
 
     @Test
@@ -70,7 +84,7 @@ class LinkTest {
         connect();
         servers.take();
         BlockingQueue<Link> mine = new LinkedBlockingQueue<>();
-        try (Closeable keep = Links.keepConnected("127.0.0.1", server.getLocalPort(), () -> Links.me("worker", "w", 2, 3), quiet, mine::add, () -> true)) {
+        try (Closeable keep = Links.keepConnected(new Address("127.0.0.1", server.getLocalPort()), key, () -> Links.me("worker", "w"), quiet, mine::add, () -> true)) {
             mine.take();
             servers.take().close();
             mine.take();

@@ -58,13 +58,13 @@ For a sample setup, see the [8-machine example](docs/architecture.md#example-dep
 ## Roadmap
 
 - [ ] **Architecture** (in progress)
-- [ ] Core and protocol (work on one computer, no encryption yet)
+- [ ] Core and protocol (work and are encrypted, no certificates yet)
 - [ ] Master (works, but doesn't react to load yet)
 - [ ] Chunk journal (works, no second copy yet)
 - [ ] Paper worker (works as a plugin, overworld only)
 - [ ] Gateway (works, only one)
 - [ ] Border crossing (works, with [some limits](platforms/paper#different-from-a-normal-server))
-- [ ] Running on more than one computer
+- [ ] Running on more than one computer (built for home networks, not tried on real separate computers yet)
 - [ ] GUI and console (the GUI is in beta)
 - [ ] Later: built-in backups, very large servers, more loaders, Bedrock
 
