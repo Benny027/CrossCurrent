@@ -35,10 +35,22 @@ class ClusterSettingsTest {
     }
 
     @Test
+    void thereCanBeManyWorkers() throws Exception {
+        ClusterSettings s = read("workers=1000");
+        assertEquals(List.of("worker-a", "worker-z", "worker-aa", "worker-ab", "worker-ba"),
+                List.of(s.workers().get(0), s.workers().get(25), s.workers().get(26), s.workers().get(27), s.workers().get(52)));
+        java.util.Set<Object> ports = new java.util.HashSet<>(List.of(s.gui(), s.master(), s.storage()));
+        for (String w : s.workers()) assertTrue(ports.add(s.worker(w)) && ports.add(s.workerPlayers(w)), w);
+        assertEquals(2003, ports.size());
+        assertEquals("127.0.0.1:25620", s.worker("worker-j").toString(), "The first ten stay where they always were");
+        assertEquals("127.0.0.1:25631", s.worker("worker-k").toString());
+    }
+
+    @Test
     void mistakesAreExplained() {
         wrong("workers=lots", "workers has to be a number");
-        wrong("workers=0", "from 1 to 10");
-        wrong("workers=11", "from 1 to 10");
+        wrong("workers=0", "at least 1");
+        wrong("workers=30000", "enough ports");
         wrong("worker-memory=lots", "like 1500M or 2G");
         wrong("worker-windows=maybe", "worker-windows has to be yes or no");
         wrong("gamemode=hard", "gamemode can't be hard");

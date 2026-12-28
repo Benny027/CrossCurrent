@@ -22,19 +22,22 @@ import java.util.stream.IntStream;
 record ClusterSettings(List<String> workers, String memory, boolean windows, String gamemode, String seed, Address players, String address,
         Map<String, String> elsewhere, int firstPort, Properties all, Settings world) {
     static final Path FILE = Path.of("cluster.properties");
-    /** The ports of the workers are next to each other. */
-    private static final int MOST_WORKERS = 10;
     // Counted from first-port.
     private static final int GUI_PORT = 0;
     private static final int MASTER_PORT = 10;
     private static final int STORAGE_PORT = 11;
     private static final int WORKER_PORT = 21;
     private static final int PLAYER_PORT = 31;
+    /** This many workers have their ports in those two groups. All later ones have two behind each other after that. */
+    private static final int GROUP = 10;
+    private static final int LATER_PORTS = 41;
+    private static final int BIGGEST_PORT = 65_535;
 
     static final String DEFAULT = """
             # The settings of your cluster. Every machine gets its own folder, made with these.
 
-            # How many Minecraft servers share the world, from 1 to 10. You can add more later.
+            # How many Minecraft servers share the world. You can add more later. Each one needs at least one region of the
+            # world to have something to do, and its own memory.
             workers=2
 
             # The most memory each of them may use.
@@ -57,7 +60,8 @@ record ClusterSettings(List<String> workers, String memory, boolean windows, Str
             # Their folders are made here. Copy each one to its computer, and run crosscurrent.jar in it.
             elsewhere=
 
-            # The machines use the ports from this one to 40 higher between them. Only change it if another program needs one.
+            # The machines use the ports from this one to 40 higher between them, and two more for each worker after the
+            # tenth. Only change it if another program needs one.
             first-port=25590
 
             # What new players start with: creative or survival. This and everything below only counts the first time.
@@ -74,8 +78,7 @@ record ClusterSettings(List<String> workers, String memory, boolean windows, Str
         Properties p = Settings.load(file, DEFAULT);
         try {
             int workers = number(p, "workers");
-            if (workers < 1 || workers > MOST_WORKERS) throw new IllegalArgumentException("workers has to be from 1 to " + MOST_WORKERS);
-            List<String> names = IntStream.range(0, workers).mapToObj(i -> "worker-" + (char) ('a' + i)).toList();
+            if (workers < 1) throw new IllegalArgumentException("workers has to be at least 1");
             String memory = p.getProperty("worker-memory").strip();
             OneWorker.checkMemory("worker-memory", memory);
             boolean windows = Settings.yes(p, "worker-windows");
@@ -83,6 +86,10 @@ record ClusterSettings(List<String> workers, String memory, boolean windows, Str
             if (!List.of("creative", "survival", "adventure", "spectator").contains(gamemode)) throw new IllegalArgumentException("gamemode can't be " + gamemode);
             int firstPort = number(p, "first-port");
             if (firstPort < 1024 || firstPort > 65_000) throw new IllegalArgumentException("first-port has to be from 1024 to 65000");
+            if (workers > GROUP && firstPort + LATER_PORTS + 2L * (workers - GROUP) - 1 > BIGGEST_PORT) {
+                throw new IllegalArgumentException("a computer doesn't have enough ports for " + workers + " workers");
+            }
+            List<String> names = IntStream.range(0, workers).mapToObj(ClusterSettings::name).toList();
 
             Address players = Address.parse("players", p.getProperty("players"));
             String address = Address.host("address", p.getProperty("address"));
@@ -104,6 +111,13 @@ record ClusterSettings(List<String> workers, String memory, boolean windows, Str
         } catch (IllegalArgumentException e) {
             throw new Problem("In " + file + ": " + e.getMessage());
         }
+    }
+
+    /** From worker-a to worker-z, and then worker-aa, worker-ab and so on. */
+    private static String name(int index) {
+        StringBuilder letters = new StringBuilder();
+        for (int i = index + 1; i > 0; i = (i - 1) / 26) letters.insert(0, (char) ('a' + (i - 1) % 26));
+        return "worker-" + letters;
     }
 
     private static int number(Properties p, String key) {
@@ -152,12 +166,14 @@ record ClusterSettings(List<String> workers, String memory, boolean windows, Str
 
     /** Where the other machines reach a worker. */
     Address worker(String name) {
-        return at(name, WORKER_PORT + workers.indexOf(name));
+        int i = workers.indexOf(name);
+        return at(name, i < GROUP ? WORKER_PORT + i : LATER_PORTS + 2 * (i - GROUP));
     }
 
     /** Where the gateway sends its players. */
     Address workerPlayers(String name) {
-        return at(name, PLAYER_PORT + workers.indexOf(name));
+        int i = workers.indexOf(name);
+        return at(name, i < GROUP ? PLAYER_PORT + i : LATER_PORTS + 2 * (i - GROUP) + 1);
     }
 
     /** A file from an older version gets the settings that are new, so people can see that they exist. */

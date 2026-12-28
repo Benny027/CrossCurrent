@@ -76,9 +76,12 @@ final class Hooks {
     /**
      * Every worker counts from its own number, so the same number always means the same mob on every worker. It's a
      * different one after a restart, because mobs from before it can still be around on the others.
+     *
+     * <p>Turning the bits around puts every new worker in the middle of the biggest gap that's left: 0, a half, a quarter,
+     * three quarters and so on. So there's no fixed number of workers, and each has as much room as possible.
      */
     static void entityNumbers(int worker) throws ReflectiveOperationException {
-        int start = worker % 40 * 50_000_000 + ThreadLocalRandom.current().nextInt(1, 25_000_000);
+        int start = (Integer.reverse(worker) >>> 1) + ThreadLocalRandom.current().nextInt(1, 1 << 22);
         ((AtomicInteger) field(Entity.class, "ENTITY_COUNTER").get(null)).set(start);
     }
 

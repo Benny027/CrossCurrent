@@ -5,6 +5,7 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.PrintWriter;
+import java.lang.management.ManagementFactory;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.nio.channels.FileChannel;
@@ -31,6 +32,7 @@ final class Launcher {
               workers <command>       a command on all of them, like: workers op Steve
               stop worker-a           moves its land to the others first, and then turns it off
               start worker-a          turns it on again""";
+    private static final int START_TOGETHER = 4;
     private static final int START_SECONDS = 90;
     private static final int STOP_SECONDS = 60;
     /** After a command, everything a server says for this long is shown, because its answer is in there. */
@@ -220,7 +222,9 @@ final class Launcher {
         System.out.println("Starting " + String.join(", ", machines.keySet()) + "...");
         startAndWait(here("storage", "master"));
         List<Machine> workers = here(settings.workers().toArray(new String[0]));
-        startAndWait(workers);
+        warnIfTooMany(workers.size());
+        // A few at a time, because starting is the most work.
+        for (int i = 0; i < workers.size(); i += START_TOGETHER) startAndWait(workers.subList(i, Math.min(workers.size(), i + START_TOGETHER)));
         startAndWait(here("gateway"));
         listenToTyping();
         if (workers.isEmpty()) System.out.println("Waiting for a worker on another computer...");
@@ -232,6 +236,21 @@ final class Launcher {
         System.out.println("\nReady. Join " + (players.isOnlyThisComputer() ? "localhost" : players.host()) + (players.port() == 25565 ? "" : ":" + players.port())
                 + " with Minecraft 1.21.11. Type help for the commands, or stop to turn it off.");
         Thread.currentThread().join();
+    }
+
+    /** It still starts them, because only the user knows what they want. */
+    private void warnIfTooMany(int here) throws IOException, Problem {
+        if (settings.isHere("master") && settings.workers().size() > regions()) {
+            System.out.println("There are " + settings.workers().size() + " workers, but the world only has " + regions()
+                    + " regions. Each region runs on one worker, so some will have nothing to do.");
+        }
+        String memory = settings.memory();
+        long each = Long.parseLong(memory.substring(0, memory.length() - 1)) * (memory.endsWith("G") ? 1024 : 1);
+        long computer = ((com.sun.management.OperatingSystemMXBean) ManagementFactory.getOperatingSystemMXBean()).getTotalMemorySize() >> 20;
+        if (here * each > computer) {
+            System.out.println("The " + here + " workers here may use " + here * each / 1024 + " GB of memory together, but this computer only has "
+                    + computer / 1024 + " GB. It could become very slow. Lower worker-memory, or put some on other computers.");
+        }
     }
 
     private static int regions() throws IOException, Problem {
