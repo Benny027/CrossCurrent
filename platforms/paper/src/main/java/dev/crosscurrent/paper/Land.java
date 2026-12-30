@@ -99,7 +99,7 @@ final class Land {
     }
 
     static long key(BlockPos pos) {
-        return net.minecraft.world.level.ChunkPos.asLong(pos.getX() >> 4, pos.getZ() >> 4);
+        return net.minecraft.world.level.ChunkPos.pack(pos.getX() >> 4, pos.getZ() >> 4);
     }
 
     /** It and everything next to it. */
@@ -112,7 +112,7 @@ final class Land {
     boolean mayTick(Entity entity) {
         if (entity instanceof ServerPlayer) return true;
         if (worker.mobs().isPuppet(entity)) return false;
-        if (runs(entity.chunkPosition().toLong())) return true;
+        if (runs(entity.chunkPosition().pack())) return true;
         // A boat or horse goes with its rider, who's about to be moved.
         return entity.getRootVehicle().hasExactlyOnePlayerPassenger();
     }
@@ -271,7 +271,7 @@ final class Land {
     }
 
     void loaded(LevelChunk chunk) {
-        LandChunk c = new LandChunk(chunk, new ChunkPos(Dimension.OVERWORLD, chunk.getPos().x, chunk.getPos().z));
+        LandChunk c = new LandChunk(chunk, new ChunkPos(Dimension.OVERWORLD, chunk.getPos().x(), chunk.getPos().z()));
         chunks.put(c.key, c);
         Section.watch(this, c);
         Region a = area;
@@ -290,7 +290,7 @@ final class Land {
     }
 
     void unloaded(LevelChunk chunk) {
-        LandChunk c = chunks.get(chunk.getPos().toLong());
+        LandChunk c = chunks.get(chunk.getPos().pack());
         if (c == null || c.chunk != chunk) return;
         chunks.remove(c.key);
         touched.remove(c);
@@ -509,7 +509,7 @@ final class Land {
 
     /** From a chunk's owner. */
     void blocks(String from, Message.Blocks m) {
-        LandChunk c = chunks.get(net.minecraft.world.level.ChunkPos.asLong(m.chunk().x(), m.chunk().z()));
+        LandChunk c = chunks.get(net.minecraft.world.level.ChunkPos.pack(m.chunk().x(), m.chunk().z()));
         if (c == null || c.running || !from.equals(c.owner)) return;
         if (c.synced) apply(c, m);
         else c.waiting.add(m);
@@ -545,7 +545,7 @@ final class Land {
     /** Another worker changed something in land that runs here. */
     void askBlocks(Link from, Message.AskBlocks m) {
         whenRunning(m.chunk(), () -> {
-            LandChunk c = chunks.get(net.minecraft.world.level.ChunkPos.asLong(m.chunk().x(), m.chunk().z()));
+            LandChunk c = chunks.get(net.minecraft.world.level.ChunkPos.pack(m.chunk().x(), m.chunk().z()));
             IntArrayList no = new IntArrayList();
             IntArrayList done = new IntArrayList();
             for (int i = 0; i < m.positions().length; i++) {
@@ -573,7 +573,7 @@ final class Land {
 
     /** Loads the chunk first if it has to. */
     void whenRunning(ChunkPos pos, Runnable run, Runnable no) {
-        long key = net.minecraft.world.level.ChunkPos.asLong(pos.x(), pos.z());
+        long key = net.minecraft.world.level.ChunkPos.pack(pos.x(), pos.z());
         if (runs(key)) {
             run.run();
         } else if (leaseOf(pos) == null) {
@@ -587,7 +587,7 @@ final class Land {
     // ---- Watching ----
 
     CompletableFuture<Message.Answer> watch(String peer, Message.Watch m) {
-        long key = net.minecraft.world.level.ChunkPos.asLong(m.chunk().x(), m.chunk().z());
+        long key = net.minecraft.world.level.ChunkPos.pack(m.chunk().x(), m.chunk().z());
         if (leaseOf(m.chunk()) == null) return CompletableFuture.completedFuture(new Message.Answer(false));
         watchers.computeIfAbsent(key, k -> new HashMap<>()).put(peer, m.hold());
         ticket(key);
@@ -598,7 +598,7 @@ final class Land {
     }
 
     void unwatch(String peer, ChunkPos pos) {
-        long key = net.minecraft.world.level.ChunkPos.asLong(pos.x(), pos.z());
+        long key = net.minecraft.world.level.ChunkPos.pack(pos.x(), pos.z());
         Map<String, Boolean> of = watchers.get(key);
         if (of == null || of.remove(peer) == null) return;
         ticket(key);
@@ -633,7 +633,7 @@ final class Land {
     private boolean isNear(LandChunk c) {
         int distance = level.getWorld().getSimulationDistance();
         for (ServerPlayer p : level.players()) {
-            if (Math.max(Math.abs(p.chunkPosition().x - c.pos.x()), Math.abs(p.chunkPosition().z - c.pos.z())) <= distance) return true;
+            if (Math.max(Math.abs(p.chunkPosition().x() - c.pos.x()), Math.abs(p.chunkPosition().z() - c.pos.z())) <= distance) return true;
         }
         return false;
     }
@@ -716,7 +716,7 @@ final class Land {
         for (var list : List.of(level.moonrise$getEntityTickingChunks(), level.moonrise$getPlayerTickingChunks())) {
             for (int i = list.size() - 1; i >= 0; i--) {
                 LevelChunk chunk = list.getUnchecked(i);
-                if (!runs(chunk.getPos().toLong())) list.remove(chunk);
+                if (!runs(chunk.getPos().pack())) list.remove(chunk);
             }
         }
     }
@@ -743,7 +743,7 @@ final class Land {
             int players = 0;
             int mobs = 0;
             int loaded = 0;
-            for (ServerPlayer p : level.players()) if (l.region().contains(new ChunkPos(Dimension.OVERWORLD, p.chunkPosition().x, p.chunkPosition().z))) players++;
+            for (ServerPlayer p : level.players()) if (l.region().contains(new ChunkPos(Dimension.OVERWORLD, p.chunkPosition().x(), p.chunkPosition().z()))) players++;
             for (LandChunk c : chunks.values()) {
                 if (!l.region().contains(c.pos)) continue;
                 loaded++;

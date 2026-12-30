@@ -18,6 +18,7 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.security.DigestInputStream;
 import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -37,13 +38,16 @@ import java.util.stream.Stream;
  */
 final class MakeWorld {
     /** The worker plugin uses parts of Paper that change between builds, so it's always this one. */
-    private static final String PAPER = "https://fill-data.papermc.io/v1/objects/2b1e11c038d4ea44d7932c3bbd00c41b120f7e5b7824dd008fdc4dd18e5e8db1/paper-1.21.11-133.jar";
-    private static final String PAPER_SHA256 = "2b1e11c038d4ea44d7932c3bbd00c41b120f7e5b7824dd008fdc4dd18e5e8db1";
+    private static final String PAPER = "https://fill-data.papermc.io/v1/objects/4f241ca112ac83c862ef6ccb06fa9b6f89a2e65a3ca20d0d3e0ab90815683a80/paper-26.3-278.jar";
+    private static final String PAPER_SHA256 = "4f241ca112ac83c862ef6ccb06fa9b6f89a2e65a3ca20d0d3e0ab90815683a80";
 
     static final Path EULA = Path.of("eula.txt");
     static final Path JAR = Path.of("paper", "paper.jar");
     /** In blocks: 16 by 16 chunks is the most that Minecraft loads with one command. */
     private static final int PART = 256;
+
+    /** Where Minecraft 26 keeps the chunks, in the world folder. */
+    static final String CHUNKS = "dimensions/minecraft/overworld/region";
 
     private MakeWorld() {}
 
@@ -51,6 +55,7 @@ final class MakeWorld {
         try (FileChannel lock = FileChannel.open(Path.of("setup.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE)) {
             // The computer lets go of it when this stops, however it stops.
             if (lock.tryLock() == null) throw new Problem("This is already being set up in another window. Wait until that's done.");
+            checkVersion(JAR);
             agree();
             paper();
             world(settings, seed);
@@ -62,11 +67,25 @@ final class MakeWorld {
         unpack();
     }
 
+    /** A folder from an older CrossCurrent has another Paper in it, and a world that this one can't read. */
+    static void checkVersion(Path paper) throws IOException, Problem {
+        if (!Files.exists(paper)) return;
+        MessageDigest sha;
+        try {
+            sha = MessageDigest.getInstance("SHA-256");
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e); // Every Java has it.
+        }
+        if (HexFormat.of().formatHex(sha.digest(Files.readAllBytes(paper))).equals(PAPER_SHA256)) return;
+        throw new Problem("This folder is from another version of CrossCurrent, and this one is for Minecraft 26.3. Your world wasn't changed.\n"
+                + "Put this crosscurrent.jar in a new, empty folder, or use this folder with the crosscurrent.jar it was made with.");
+    }
+
     /** Minecraft servers only start once someone has agreed to this. */
     static void agree() throws IOException, Problem {
         if (Files.exists(EULA) && Files.readString(EULA).contains("eula=true")) return;
         System.out.println("This is the first time, so everything has to be set up. That takes a few minutes and about 500 MB.\n"
-                + "It downloads Paper 1.21.11, a Minecraft server (52 MB from papermc.io), which gets the rest from Mojang.\n"
+                + "It downloads Paper 26.3, a Minecraft server (55 MB from papermc.io), which gets the rest from Mojang.\n"
                 + "Everything goes in this folder: " + Path.of("").toAbsolutePath() + "\n\n"
                 + "To run a Minecraft server, you have to agree to Minecraft's EULA: https://aka.ms/MinecraftEULA");
         System.out.print("Type yes if you agree: ");
@@ -207,7 +226,7 @@ final class MakeWorld {
         int missing = 0;
         for (int fileX = area.minX() >> 5; fileX <= area.maxX() >> 5; fileX++) {
             for (int fileZ = area.minZ() >> 5; fileZ <= area.maxZ() >> 5; fileZ++) {
-                Path file = world.resolve("region").resolve("r." + fileX + "." + fileZ + ".mca");
+                Path file = world.resolve(CHUNKS).resolve("r." + fileX + "." + fileZ + ".mca");
                 byte[] places = new byte[4096];
                 if (Files.exists(file)) try (InputStream in = Files.newInputStream(file)) {
                     in.readNBytes(places, 0, places.length);

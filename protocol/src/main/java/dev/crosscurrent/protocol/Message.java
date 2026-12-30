@@ -96,8 +96,11 @@ public sealed interface Message {
     /** What a server needs to know about the world before it starts. Answered with World. */
     record LoadWorld() implements Message {}
 
-    /** Minecraft's own level.dat, with the seed, the start and the rules, and uid.dat, which says which world it is. */
-    record World(byte[] level, byte[] id) implements Message {}
+    /** Minecraft's own files with the seed, the start, the rules, the time and the weather, and a number that says which world it is. */
+    record World(List<WorldFile> files, UUID id) implements Message {}
+
+    /** The path is inside the world folder, with a / between the parts. */
+    record WorldFile(String path, byte[] data) {}
 
     /** Answered with PlayerData. */
     record LoadPlayer(UUID player) implements Message {}

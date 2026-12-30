@@ -27,10 +27,12 @@ import javax.crypto.Cipher;
 final class Bot implements AutoCloseable {
     static final int PORT = 25566;
     static final int STONE = 1, AIR = 0;
+    /** The number of the item. */
+    static final int COBBLESTONE = 62;
     private static final String SKIN = "pretend-skin";
     /** What the pretend login server knows: who's joining, and with which number. */
     private static final Map<String, String> joining = new ConcurrentHashMap<>();
-    private static final Set<Integer> MOVES = Set.of(35, 51, 52, 54, 81, 97, 99, 123, 129);
+    private static final Set<Integer> MOVES = Set.of(35, 54, 55, 57, 85, 101, 103, 128, 134);
 
     static final class Entity {
         final int type;
@@ -51,6 +53,9 @@ final class Bot implements AutoCloseable {
     /** Everyone in the player list. */
     final Map<UUID, String> list = new HashMap<>();
     final List<String> chat = new ArrayList<>();
+    /** Everyone who swung an arm, and everyone who got hurt. */
+    final Set<Integer> swung = new HashSet<>(), hurt = new HashSet<>();
+    boolean raining;
     /** Item number and count per slot, for the player's own inventory. */
     final Map<Integer, String> inventory = new TreeMap<>();
     private final Map<Long, int[][]> chunks = new HashMap<>();
@@ -60,12 +65,14 @@ final class Bot implements AutoCloseable {
     volatile boolean closing, failed;
     /** What it's sitting in, or -1. */
     int vehicle = -1;
+    /** Two moves arrive at once, and then nothing for twice as long, like on a bad connection. */
+    volatile boolean inPairs;
     int self, chatNumber, sequence, acknowledged, loadedChunks;
     private long last = System.nanoTime();
     /** In milliseconds. */
     long longestSilence, blankTicks;
 
-    static final Path KEY = Path.of("run/cluster.key");
+    static final Path KEY = Path.of("run/26.3/cluster.key");
 
     static UUID uuid(String name) { return UUID.nameUUIDFromBytes(("Bot:" + name).getBytes(StandardCharsets.UTF_8)); }
 
@@ -118,7 +125,7 @@ final class Bot implements AutoCloseable {
         for (boolean done = false; !done; ) {
             byte[] p = net.read();
             switch (Net.id(p)) {
-                case 14 -> { p[0] = 7; net.send(p); }
+                case 15 -> { p[0] = 7; net.send(p); }
                 case 4 -> net.send(p);
                 case 3 -> { net.send(new byte[] {3}); done = true; }
                 case 2 -> throw new IllegalStateException("Kicked: " + text(ByteBuffer.wrap(p)));
@@ -139,7 +146,7 @@ final class Bot implements AutoCloseable {
             }
         });
         for (int i = 0; !placed; i++) { if (failed || i > 1500) throw new IllegalStateException(name + " didn't get into the world"); Thread.sleep(10); }
-        net.send(new byte[] {39, 2}); // flying
+        net.send(new byte[] {40, 2}); // flying
         Thread.ofPlatform().daemon().name(name + " ticks").start(this::tick);
         for (int i = 0; loadedChunks < 150 && i < 300; i++) Thread.sleep(20);
         synchronized (this) { seen.clear(); last = System.nanoTime(); longestSilence = 0; blankTicks = 0; }
@@ -174,17 +181,18 @@ final class Bot implements AutoCloseable {
                         if (part == 1) speed = 0;
                     }
                     if (vehicle < 0) {
-                        net.queue(Net.Out.packet(30).put(d -> { d.writeDouble(x); d.writeDouble(y); d.writeDouble(z); d.writeFloat(0); d.writeFloat(0); d.writeByte(0); }).done());
+                        net.queue(Net.Out.packet(31).put(d -> { d.writeDouble(x); d.writeDouble(y); d.writeDouble(z); d.writeFloat(0); d.writeFloat(0); d.writeByte(0); }).done());
                     } else {
-                        net.queue(Net.Out.packet(31).put(d -> { d.writeFloat(0); d.writeFloat(0); d.writeByte(0); }).done());
-                        net.queue(Net.Out.packet(33).put(d -> { d.writeDouble(x); d.writeDouble(y); d.writeDouble(z); d.writeFloat(0); d.writeFloat(0); d.writeBoolean(true); }).done());
+                        net.queue(Net.Out.packet(32).put(d -> { d.writeFloat(0); d.writeFloat(0); d.writeByte(0); }).done());
+                        net.queue(Net.Out.packet(34).put(d -> { d.writeDouble(x); d.writeDouble(y); d.writeDouble(z); d.writeFloat(0); d.writeFloat(0); d.writeBoolean(true); }).done());
                     }
-                    net.send(new byte[] {12});
+                    net.send(new byte[] {13});
                     int cx = (int) Math.floor(x) >> 4, cz = (int) Math.floor(z) >> 4;
                     boolean blank = false;
                     for (int i = -5; i <= 5; i++) for (int j = -5; j <= 5; j++) blank |= !chunks.containsKey(key(cx + i, cz + j));
                     if (blank) blankTicks++;
                 }
+                if (inPairs && tick % 2 == 0) continue;
                 Thread.sleep(Math.max(0, (start + (tick + 1) * 50_000_000L - System.nanoTime()) / 1_000_000));
             }
         } catch (IOException | InterruptedException e) {
@@ -201,7 +209,7 @@ final class Bot implements AutoCloseable {
     synchronized void say(String message) throws IOException {
         byte[] signature = new byte[256];
         new SecureRandom().nextBytes(signature);
-        net.send(Net.Out.packet(8).string(message).put(d -> {
+        net.send(Net.Out.packet(9).string(message).put(d -> {
             d.writeLong(System.currentTimeMillis());
             d.writeLong(1);
             d.writeBoolean(true);
@@ -211,30 +219,33 @@ final class Bot implements AutoCloseable {
 
     /** Takes a stack out of the creative menu. */
     synchronized void take(int slot, int item, int count) throws IOException {
-        net.send(Net.Out.packet(55).put(d -> d.writeShort(slot)).varInt(count).varInt(item).varInt(0).varInt(0).done());
+        net.send(Net.Out.packet(57).put(d -> d.writeShort(slot)).varInt(count).varInt(item).varInt(0).varInt(0).done());
     }
 
     synchronized void hold(int slot) throws IOException {
-        net.send(Net.Out.packet(52).put(d -> d.writeShort(slot)).done());
+        net.send(Net.Out.packet(54).put(d -> d.writeShort(slot)).done());
     }
 
     private static long pack(int x, int y, int z) { return (x & 0x3ffffffL) << 38 | (z & 0x3ffffffL) << 12 | y & 0xfffL; }
 
     /** Uses whatever is in the hand on this block. With a block in the hand, on air, that puts it there. */
     synchronized int use(int x, int y, int z) throws IOException {
-        net.send(Net.Out.packet(63).varInt(0).put(d -> d.writeLong(pack(x, y, z))).varInt(1).put(d -> { d.writeFloat(0.5f); d.writeFloat(0.5f); d.writeFloat(0.5f); d.writeBoolean(false); d.writeBoolean(false); })
+        net.send(Net.Out.packet(66).varInt(0).put(d -> d.writeLong(pack(x, y, z))).varInt(1).put(d -> { d.writeFloat(0.5f); d.writeFloat(0.5f); d.writeFloat(0.5f); d.writeBoolean(false); d.writeBoolean(false); })
                 .varInt(++sequence).done());
         return sequence;
     }
 
     synchronized int breakBlock(int x, int y, int z) throws IOException {
-        net.send(Net.Out.packet(40).varInt(0).put(d -> { d.writeLong(pack(x, y, z)); d.write(1); }).varInt(++sequence).done());
+        net.send(Net.Out.packet(41).varInt(0).put(d -> { d.writeLong(pack(x, y, z)); d.write(1); }).varInt(++sequence).done());
         return sequence;
     }
 
+    /** Swings the arm, without hitting anything. */
+    synchronized void punch() throws IOException { net.send(new byte[] {46}); }
+
     /** Hits it. */
     synchronized void attack(int entity) throws IOException {
-        net.send(Net.Out.packet(25).varInt(entity).varInt(1).put(d -> d.writeBoolean(false)).done());
+        net.send(Net.Out.packet(1).varInt(entity).done());
     }
 
     @Override
@@ -270,36 +281,40 @@ final class Bot implements AutoCloseable {
         ByteBuffer b = ByteBuffer.wrap(p);
         int id = Net.varInt(b);
         switch (id) {
-            case 48 -> { self = b.getInt(); note("new login"); }
-            case 63 -> {
+            case 50 -> { self = b.getInt(); note("new login"); }
+            case 66 -> {
                 if (Net.varInt(b) != chatNumber++) note("chat number wrong"); // The real game disconnects.
                 chat.add(text(b));
             }
-            case 119, 33 -> chat.add(text(b));
-            case 68 -> list(b);
-            case 67 -> { for (int n = Net.varInt(b); n > 0; n--) list.remove(new UUID(b.getLong(), b.getLong())); }
-            case 116 -> note("loading screen");
-            case 80 -> { note("respawn"); chunks.clear(); entities.clear(); vehicle = -1; }
+            case 124, 33 -> chat.add(text(b));
+            case 71 -> list(b);
+            case 70 -> { for (int n = Net.varInt(b); n > 0; n--) list.remove(new UUID(b.getLong(), b.getLong())); }
+            case 123 -> swung.add(Net.varInt(b));
+            case 25 -> hurt.add(Net.varInt(b));
+            case 39 -> { if (b.get() == 7) raining = b.getFloat() > 0; } // How strong the rain is. Paper mixes up the messages for start and stop.
+            case 120 -> note("loading screen");
+            case 84 -> { note("respawn"); chunks.clear(); entities.clear(); vehicle = -1; }
             case 32 -> { note("kicked"); System.out.println(name + " KICKED: " + text(b)); }
-            case 70 -> {
+            case 73 -> {
                 int teleport = Net.varInt(b);
                 note("snapped back");
                 double nx = b.getDouble(), ny = b.getDouble(), nz = b.getDouble();
-                b.position(b.position() + 24 + 8);
+                b.position(b.position() + 24);
+                float yaw = b.getFloat(), pitch = b.getFloat();
                 int relative = b.getInt();
                 x = (relative & 1) != 0 ? x + nx : nx; y = (relative & 2) != 0 ? y + ny : ny; z = (relative & 4) != 0 ? z + nz : nz;
-                net.queue(Net.Out.packet(0).varInt(teleport).done());
-                if (!placed) net.queue(new byte[] {43});
+                net.queue(Net.Out.packet(0).varInt(teleport).put(d -> { d.writeDouble(x); d.writeDouble(y); d.writeDouble(z); d.writeFloat(yaw); d.writeFloat(pitch); }).done());
+                if (!placed) net.queue(new byte[] {44});
                 net.flush();
                 placed = true;
             }
-            case 43 -> net.send(Net.Out.packet(27).rest(b).done());
-            case 11 -> net.send(Net.Out.packet(10).put(d -> d.writeFloat(64)).done());
+            case 45 -> net.send(Net.Out.packet(28).rest(b).done());
+            case 11 -> net.send(Net.Out.packet(11).put(d -> d.writeFloat(64)).done());
             case 4 -> acknowledged = Math.max(acknowledged, Net.varInt(b));
-            case 44 -> { chunks.put(key(b.getInt(), b.getInt()), sections(b)); loadedChunks++; }
-            case 37 -> { int cz = b.getInt(), cx = b.getInt(); chunks.remove(key(cx, cz)); }
+            case 46 -> { chunks.put(key(b.getInt(), b.getInt()), sections(b)); loadedChunks++; }
+            case 38 -> { int cz = b.getInt(), cx = b.getInt(); chunks.remove(key(cx, cz)); }
             case 8 -> { long at = b.getLong(); change((int) (at >> 38), (int) (at << 52 >> 52), (int) (at << 26 >> 38), Net.varInt(b)); }
-            case 82 -> {
+            case 86 -> {
                 long at = b.getLong();
                 int sx = (int) (at >> 42), sy = (int) (at << 44 >> 44), sz = (int) (at << 22 >> 42);
                 for (int n = Net.varInt(b); n > 0; n--) {
@@ -329,14 +344,14 @@ final class Bot implements AutoCloseable {
                 if (entities.put(entity, e) != null) note("entity added twice");
                 if (entity == self) note("sees itself");
             }
-            case 75 -> {
+            case 78 -> {
                 for (int n = Net.varInt(b); n > 0; n--) {
                     int gone = Net.varInt(b);
                     entities.remove(gone);
                     if (gone == vehicle) vehicle = -1;
                 }
             }
-            case 105 -> {
+            case 109 -> {
                 int what = Net.varInt(b);
                 boolean me = false;
                 for (int n = Net.varInt(b); n > 0; n--) me |= Net.varInt(b) == self;
@@ -349,15 +364,27 @@ final class Bot implements AutoCloseable {
                     vehicle = -1;
                 }
             }
-            case 55 -> { note("vehicle snapped back"); x = b.getDouble(); y = b.getDouble(); z = b.getDouble(); }
-            case 102 -> { if (b.getFloat() <= 0) { note("died"); net.send(new byte[] {11, 0}); } }
+            case 58 -> { note("vehicle snapped back"); x = b.getDouble(); y = b.getDouble(); z = b.getDouble(); }
+            case 106 -> { if (b.getFloat() <= 0) { note("died"); net.send(new byte[] {12, 0}); } }
             default -> {
                 if (!MOVES.contains(id)) return;
                 int number = Net.varInt(b);
                 Entity e = entities.get(number);
                 if (e == null) { if (number != self) note("update for unknown entity"); return; }
-                if (id == 35 || id == 123) { e.x = b.getDouble(); e.y = b.getDouble(); e.z = b.getDouble(); }
-                if (id == 51 || id == 52) { e.x += b.getShort() / 4096.0; e.y += b.getShort() / 4096.0; e.z += b.getShort() / 4096.0; }
+                if (id == 35 || id == 128) { // The first one can have several steps. Then the last is where it is.
+                    boolean several = id == 35 && Net.varInt(b) == 1;
+                    for (int i = several ? Net.varInt(b) : 1; i > 0; i--) {
+                        e.x = b.getDouble(); e.y = b.getDouble(); e.z = b.getDouble();
+                        if (several) Net.varInt(b);
+                    }
+                }
+                if (id == 54 || id == 55) {
+                    int steps = Net.varInt(b) >>> 1; // The lowest bit is something else.
+                    for (int i = 0; i < Math.max(1, steps); i++) {
+                        if (steps > 0) Net.varInt(b);
+                        e.x += b.getShort() / 4096.0; e.y += b.getShort() / 4096.0; e.z += b.getShort() / 4096.0;
+                    }
+                }
             }
         }
     }
@@ -394,7 +421,7 @@ final class Bot implements AutoCloseable {
         Net.varInt(b);
         int[][] all = new int[24][];
         for (int s = 0; s < 24; s++) {
-            b.getShort();
+            b.getInt(); // two counts
             all[s] = values(b, 4096, 4, 8);
             values(b, 64, 1, 3);
         }

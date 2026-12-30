@@ -47,7 +47,7 @@ final class LandChunk {
     LandChunk(LevelChunk chunk, ChunkPos pos) {
         this.chunk = chunk;
         this.pos = pos;
-        this.key = net.minecraft.world.level.ChunkPos.asLong(pos.x(), pos.z());
+        this.key = net.minecraft.world.level.ChunkPos.pack(pos.x(), pos.z());
     }
 
     BlockPos block(int position) {

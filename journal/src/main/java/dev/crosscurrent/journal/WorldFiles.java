@@ -21,12 +21,13 @@ public final class WorldFiles {
         this.folders = Map.copyOf(folders);
     }
 
-    /** Where Paper 1.21 keeps the three dimensions of a world. */
+    /** Where Minecraft 26 keeps the three dimensions of a world. */
     public static WorldFiles paper(Path serverFolder, String world) {
+        Path dimensions = serverFolder.resolve(world).resolve("dimensions/minecraft");
         return new WorldFiles(Map.of(
-                Dimension.OVERWORLD, serverFolder.resolve(world),
-                Dimension.NETHER, serverFolder.resolve(world + "_nether").resolve("DIM-1"),
-                Dimension.END, serverFolder.resolve(world + "_the_end").resolve("DIM1")));
+                Dimension.OVERWORLD, dimensions.resolve("overworld"),
+                Dimension.NETHER, dimensions.resolve("the_nether"),
+                Dimension.END, dimensions.resolve("the_end")));
     }
 
     /** Empty if the chunk was never saved. Throws if it's there but damaged. */

@@ -36,12 +36,15 @@ import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityProcessor;
 import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.EntitySpawnRequest;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.decoration.Mannequin;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.ResolvableProfile;
+import net.minecraft.world.item.component.SwingAnimation;
 import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.level.storage.TagValueOutput;
 import net.minecraft.world.phys.Vec3;
@@ -81,7 +84,7 @@ final class Mobs {
         final Map<Integer, Object> data = new HashMap<>();
         final ItemStack[] equipment = new ItemStack[SLOTS.length];
         int vehicle = -1;
-        boolean swung;
+        LivingEntity.SwingDescription swing;
         int hurt;
         long tick;
     }
@@ -134,7 +137,7 @@ final class Mobs {
     }
 
     private static long key(double x, double z) {
-        return net.minecraft.world.level.ChunkPos.asLong((int) Math.floor(x) >> 4, (int) Math.floor(z) >> 4);
+        return net.minecraft.world.level.ChunkPos.pack((int) Math.floor(x) >> 4, (int) Math.floor(z) >> 4);
     }
 
     // ---- Saving and loading ----
@@ -144,7 +147,7 @@ final class Mobs {
         Map<Long, List<Entity>> all = new HashMap<>();
         for (Entity e : level.getAllEntities()) {
             if (e instanceof ServerPlayer || e.isRemoved() || isPuppet(e)) continue;
-            all.computeIfAbsent(e.chunkPosition().toLong(), k -> new ArrayList<>()).add(e);
+            all.computeIfAbsent(e.chunkPosition().pack(), k -> new ArrayList<>()).add(e);
         }
         return all;
     }
@@ -174,7 +177,7 @@ final class Mobs {
     }
 
     private void add(CompoundTag tag, int number) {
-        Entity e = EntityType.loadEntityRecursive(tag, level, EntitySpawnReason.LOAD, EntityProcessor.NOP);
+        Entity e = EntityType.loadEntityRecursive(tag, level, new EntitySpawnRequest(EntitySpawnReason.LOAD, false), EntityProcessor.NOP);
         if (e == null) return;
         Entity same = level.getEntity(e.getUUID());
         if (same != null && !same.isRemoved()) return; // It crossed the border and came back in the meantime.
@@ -199,7 +202,7 @@ final class Mobs {
     private void cross() {
         for (Entity e : level.getAllEntities()) {
             if (e instanceof ServerPlayer || e.isRemoved() || e.isPassenger() || isPuppet(e) || leaving.contains(e.getUUID())) continue;
-            if (land.runs(e.chunkPosition().toLong()) || e.hasExactlyOnePlayerPassenger()) continue;
+            if (land.runs(e.chunkPosition().pack()) || e.hasExactlyOnePlayerPassenger()) continue;
             ChunkPos to = chunk(e.getX(), e.getZ());
             if (land.leaseOf(to) != null) continue; // Ours soon.
             String owner = land.ownerOf(to);
@@ -242,7 +245,7 @@ final class Mobs {
             tag.remove(NUMBER);
             remove(puppets.remove(number));
             add(tag, number);
-            LandChunk c = land.chunk(net.minecraft.world.level.ChunkPos.asLong(m.chunk().x(), m.chunk().z()));
+            LandChunk c = land.chunk(net.minecraft.world.level.ChunkPos.pack(m.chunk().x(), m.chunk().z()));
             land.saveEntities(c).whenComplete((ok, error) -> done.complete(new Message.Answer(error == null && ok)));
         }, () -> done.complete(new Message.Answer(false)));
         return done;
@@ -259,8 +262,8 @@ final class Mobs {
             // Players and what they ride can be in someone else's land, so everyone gets those.
             if (e instanceof ServerPlayer p ? !worker.people().isWaiting(p) : e.hasExactlyOnePlayerPassenger()) {
                 for (String peer : worker.peers()) show.computeIfAbsent(peer, k -> new ArrayList<>()).add(e);
-            } else if (!(e instanceof ServerPlayer) && land.runs(e.chunkPosition().toLong())) {
-                Map<String, Boolean> watchers = land.watchers(e.chunkPosition().toLong());
+            } else if (!(e instanceof ServerPlayer) && land.runs(e.chunkPosition().pack())) {
+                Map<String, Boolean> watchers = land.watchers(e.chunkPosition().pack());
                 if (watchers != null) for (String peer : watchers.keySet()) show.computeIfAbsent(peer, k -> new ArrayList<>()).add(e);
             }
         }
@@ -324,12 +327,10 @@ final class Mobs {
                 last.equipment[i] = now.copy();
                 slots.add(SLOTS[i]);
             }
-            if (l.swinging && l.swingTime <= 0) {
-                if (!last.swung) what |= SWING;
-                last.swung = true;
-            } else {
-                last.swung = false;
-            }
+            // Every swing is another object, also when the next one starts before the last one is over.
+            LivingEntity.SwingDescription swing = l.getCurrentSwing();
+            if (swing != null && swing != last.swing) what |= SWING;
+            last.swing = swing;
             if (l.hurtTime > last.hurt) what |= HURT;
             last.hurt = l.hurtTime;
         }
@@ -367,7 +368,10 @@ final class Mobs {
             }
         }
         if ((what & VEHICLE) != 0) out.writeVarInt(vehicle + 1);
-        if ((what & SWING) != 0) out.writeByte(((LivingEntity) e).swingingArm == InteractionHand.OFF_HAND ? 1 : 0);
+        if ((what & SWING) != 0) {
+            out.writeByte(last.swing.hand() == InteractionHand.OFF_HAND ? 1 : 0);
+            SwingAnimation.STREAM_CODEC.encode(out, last.swing.animation());
+        }
     }
 
     /** Without what rides on it, because that's sent by itself. */
@@ -453,7 +457,8 @@ final class Mobs {
         if ((what & VEHICLE) != 0) p.vehicle = in.readVarInt() - 1;
         if ((what & SWING) != 0) {
             InteractionHand hand = in.readByte() == 1 ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND;
-            if (p.entity instanceof LivingEntity l) l.swing(hand, false);
+            SwingAnimation animation = SwingAnimation.STREAM_CODEC.decode(in);
+            if (p.entity instanceof LivingEntity l) l.swing(hand, animation, false);
         }
         if ((what & HURT) != 0 && p.entity != null) level.broadcastDamageEvent(p.entity, level.damageSources().generic());
     }
@@ -466,10 +471,11 @@ final class Mobs {
             if (c == null || level.getEntity(p.id) != null) return;
             Entity e = create(p);
             if (e == null) return;
+            UUID id = p.profile == null ? e.getUUID() : p.profile.id();
+            if (level.getEntity(puppetOf(id)) != null) return; // Its last worker is still about to say that it's gone.
             p.entity = e;
             e.setId(p.id);
-            UUID id = p.profile == null ? e.getUUID() : p.profile.id();
-            e.setUUID(new UUID(id.getMostSignificantBits() ^ 0x43433035L, id.getLeastSignificantBits()));
+            e.setUUID(puppetOf(id));
             e.persist = false;
             move(p);
             p.data.values().forEach(v -> set(e, v));
@@ -485,11 +491,22 @@ final class Mobs {
         }
     }
 
+    /** A puppet can't have the same one as what it shows, because that can come here too. */
+    private static UUID puppetOf(UUID id) {
+        return new UUID(id.getMostSignificantBits() ^ 0x43433035L, id.getLeastSignificantBits());
+    }
+
+    /** The real one is here now. Without this, a boat would bump into its own puppet until the other worker says that it's gone. */
+    void replaces(Entity real) {
+        Entity e = level.getEntity(puppetOf(real.getUUID()));
+        if (e != null && isPuppet(e)) remove(puppets.remove(e.getId()));
+    }
+
     private Entity create(Puppet p) {
         if (p.profile == null) {
-            return EntityType.create(TagValueInput.create(ProblemReporter.DISCARDING, level.registryAccess(), p.tag), level, EntitySpawnReason.LOAD).orElse(null);
+            return EntityType.create(TagValueInput.create(ProblemReporter.DISCARDING, level.registryAccess(), p.tag), level, new EntitySpawnRequest(EntitySpawnReason.LOAD, false)).orElse(null);
         }
-        Mannequin m = Mannequin.create(EntityType.MANNEQUIN, level);
+        Mannequin m = Mannequin.create(EntityTypes.MANNEQUIN, level);
         if (m == null) return null;
         m.setProfile(ResolvableProfile.createResolved(p.profile));
         m.setHideDescription(true);

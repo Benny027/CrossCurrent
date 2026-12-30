@@ -12,8 +12,8 @@ use [the one jar](../../program), which does the same in any folder.
 
 ## Try it
 
-You need macOS or Linux, the [Java 21 JDK](https://adoptium.net/temurin/releases/?version=21), about 5 GB of free
-memory, and Minecraft 1.21.11. Everything else is set up for you, in `run/`, which isn't in git.
+You need macOS or Linux, the [Java 25 JDK](https://adoptium.net/temurin/releases/?version=25), about 5 GB of free
+memory, and Minecraft 26.3. Everything else is set up for you, in `run/26.3/`, which isn't in git.
 
 1. Open Terminal and go to this folder. Type `cd ` with a space, drag the `cluster-test` folder into the window,
    and press Enter.
@@ -22,7 +22,7 @@ memory, and Minecraft 1.21.11. Everything else is set up for you, in `run/`, whi
    takes a few minutes. Later it takes about 15 seconds. It's done when it says **Ready**.
 3. Open a second Terminal window and go to the folder again. `./test.sh gui` opens the GUI. **It has flashing lights
    and a loud alarm** when a worker crashes. Both have a switch at the top.
-4. Join `localhost` with Minecraft **1.21.11** and your normal account.
+4. Join `localhost` with Minecraft **26.3** and your normal account.
 5. `./test.sh stop` when you're done. What you built is still there next time.
 
 You start close to the border between the two workers, which is at **x = 0** (F3 shows your position).
@@ -41,10 +41,10 @@ Which worker has which side can change after a restart. The GUI shows it, and so
 To run a command as the server, for example to become an operator:
 `./test.sh tell worker-a "op YourName"`. Do it for `worker-b` too, because each worker has its own list.
 
-If something doesn't start, `./test.sh status` shows what runs, and `run/<part>.txt` is what each part said. If the
+If something doesn't start, `./test.sh status` shows what runs, and `run/26.3/<part>.txt` is what each part said. If the
 setup stops halfway, run `./test.sh start` again. It goes on with what's missing.
 
-To start over with a fresh world, stop everything and delete `run/storage` and `run/master.state`. The next start makes
+To start over with a fresh world, stop everything and delete `run/26.3/storage` and `run/26.3/master.state`. The next start makes
 a new one. **That deletes everything you built here.**
 
 ## What's running
@@ -52,9 +52,9 @@ a new one. **That deletes everything you built here.**
 | Part | Port | What it is |
 |---|---|---|
 | `gateway` | 25565 | Where you join. Checks your Minecraft account |
-| `master` | 25600, and 25590 for the GUI | Says who runs what. Remembers it in `run/master.state` |
-| `storage` | 25601 | The [journal](../../journal), and the world in `run/storage/world` |
-| `worker-a`, `worker-b` | 25611 and 25612, 25621 and 25622 for players | Normal Paper 1.21.11 servers with the [worker plugin](../../platforms/paper) |
+| `master` | 25600, and 25590 for the GUI | Says who runs what. Remembers it in `run/26.3/master.state` |
+| `storage` | 25601 | The [journal](../../journal), and the world in `run/26.3/storage/world` |
+| `worker-a`, `worker-b` | 25611 and 25612, 25621 and 25622 for players | Normal Paper 26.3 servers with the [worker plugin](../../platforms/paper) |
 | `worker-c` | 25613, 25623 | A third one, if you want: `./test.sh start worker-c` |
 
 The world is 768 by 512 blocks: x -384 to 383, z -256 to 255. It's cut into 8 regions of 192 by 256 blocks. Past that,
@@ -64,7 +64,7 @@ there's nothing.
 
 `./test.sh check` lets pretend players try everything, on their own gateway with a pretend Mojang. They notice
 loading screens, snapping back, holes in the world, mobs that show up twice, and blocks that aren't what they should be.
-All 14 tests take about 6 minutes.
+All 15 tests take about 6 minutes.
 
 | Test | What happens | Result |
 |---|---|---|
@@ -72,6 +72,7 @@ All 14 tests take about 6 minutes.
 | `together` | Two players on different workers | They see and hear each other, and see each other's building after 50 to 95 ms |
 | `nature` | Water, redstone, 10 items and a pig cross | All of them arrive, nothing twice |
 | `belongings` | Inventory, experience and effects cross | All there, also after leaving and joining again |
+| `hands` | Swinging an arm, hitting a cow on the other side, time and weather | Seen on both sides, once |
 | `riding`, `death` | Crossing in a boat, and dying on one side and coming back on the other | Work |
 | `gui` | Everything the GUI shows, and its commands | Works |
 | `moves` | 160 blocks placed while the land moves 4 times | 53 to 55 refused during the moves, 0 lost |
@@ -92,7 +93,15 @@ Setting everything up in an empty folder took 74 seconds, with Gradle already th
 too. Two restarts from a patchwork of land, one of them with a third worker that didn't come back, both put the border
 back at x = 0.
 
-All 14 tests passed again with encryption between the machines, on a new world.
+All 14 older tests passed again with encryption between the machines, on a new world.
+
+The numbers above are from Minecraft 1.21.11, before `hands` was added. On 26.3, the 15 tests ran split over two clusters at the same time. Two checks
+failed: `hands` flew a player too short a way over the border, which was a mistake in the test, and in `moves` the land
+moved 2 times instead of 4 while everything was still starting. Both passed when they were repeated, `moves` twice.
+
+99 pretend players also flew around for about a minute on 26.3, with 4 workers from [the one jar](../../program) and
+everything on one Mac: 19.7 TPS or more, nobody disconnected, no pause longer than 0.25 seconds, and 362 switches that
+took 27 ms on average and 159 ms at most. They only flew, and didn't build or fight.
 
 **Good to know**
 
@@ -104,7 +113,7 @@ All 14 tests passed again with encryption between the machines, on a new world.
 **Not tested**
 
 - Moving land while a real player is on it. Only the pretend players did that.
-- More than one computer, a slow network, and more than 6 players.
+- More than one computer, and a slow network.
 - Really cutting the power, and running it for hours.
 - The setup on Linux, or on a computer that never had Gradle or Java before.
 

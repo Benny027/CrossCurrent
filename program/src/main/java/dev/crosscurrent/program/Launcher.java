@@ -171,6 +171,7 @@ final class Launcher {
         FileChannel lock = FileChannel.open(Path.of("cluster.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
         // The computer lets go of it when this stops, however it stops.
         if (lock.tryLock() == null) throw new Problem("CrossCurrent already runs in this folder. Look for its window.");
+        MakeWorld.checkVersion(MakeWorld.JAR);
         MakeWorld.agree();
         if (Files.exists(ClusterSettings.FILE)) ClusterSettings.addNew(ClusterSettings.FILE);
         else Files.writeString(ClusterSettings.FILE, ClusterSettings.DEFAULT);
@@ -234,7 +235,8 @@ final class Launcher {
         everyoneReady = true;
         Address players = settings.players();
         System.out.println("\nReady. Join " + (players.isOnlyThisComputer() ? "localhost" : players.host()) + (players.port() == 25565 ? "" : ":" + players.port())
-                + " with Minecraft 1.21.11. Type help for the commands, or stop to turn it off.");
+                + " with Minecraft 26.3. Type help for the commands, or stop to turn it off.\n"
+                + "To let someone in, type: workers whitelist add TheirName");
         Thread.currentThread().join();
     }
 

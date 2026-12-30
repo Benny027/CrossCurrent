@@ -116,18 +116,24 @@ public final class WorkerSetup implements PluginBootstrap {
     /** The seed, the start and the rules have to be the same on every worker. The chunks come from the storage later. */
     private static void world(Path folder, WorkerSettings settings, ClusterKey key, BootstrapContext context) throws IOException, Stop {
         Message.World world = ask(settings, key, context);
-        Path id = folder.resolve("uid.dat");
-        if (Files.exists(id) && java.util.Arrays.equals(Files.readAllBytes(id), world.id())) return;
-        Path chunks = folder.resolve("region");
-        if (Files.isDirectory(chunks)) try (Stream<Path> files = Files.list(chunks)) {
-            if (files.findAny().isPresent()) {
+        Path id = folder.resolve("crosscurrent.id");
+        if (Files.exists(id) && Files.readString(id).strip().equals(world.id().toString())) return;
+        // The second one is from before Minecraft 26.
+        for (Path chunks : List.of(folder.resolve("dimensions/minecraft/overworld/region"), folder.resolve("region"))) {
+            if (!Files.isDirectory(chunks)) continue;
+            try (Stream<Path> files = Files.list(chunks)) {
+                if (files.findAny().isEmpty()) continue;
                 throw new Stop("This server has its own world in " + folder + ". A worker doesn't need one, so nothing was changed. "
                         + "Use a new, empty folder for it. To use that world, copy it into the storage instead.");
             }
         }
-        Files.createDirectories(folder);
-        Files.write(folder.resolve("level.dat"), world.level());
-        Files.write(id, world.id()); // Last, because it says that the other one is right.
+        for (Message.WorldFile f : world.files()) {
+            Path file = folder.resolve(f.path()).normalize();
+            if (!file.startsWith(folder.normalize())) throw new IOException("The storage sent a file for outside of the world: " + f.path());
+            Files.createDirectories(file.getParent());
+            Files.write(file, f.data());
+        }
+        Files.writeString(id, world.id().toString()); // Last, because it says that the other one is right.
     }
 
     private static Message.World ask(WorkerSettings settings, ClusterKey key, BootstrapContext context) throws Stop {

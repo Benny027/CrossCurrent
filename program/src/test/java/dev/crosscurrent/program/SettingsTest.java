@@ -63,8 +63,8 @@ class SettingsTest {
         assertEquals(4, MakeWorld.missing(folder, area));
         ByteBuffer places = ByteBuffer.allocate(8192);
         places.putInt(4 * 31, 0x201); // Chunk -1, 0 is the last one of the first row in r.-1.0.
-        Files.createDirectories(folder.resolve("region"));
-        Files.write(folder.resolve("region/r.-1.0.mca"), places.array());
+        Files.createDirectories(folder.resolve(MakeWorld.CHUNKS));
+        Files.write(folder.resolve(MakeWorld.CHUNKS).resolve("r.-1.0.mca"), places.array());
         assertEquals(3, MakeWorld.missing(folder, area));
     }
 

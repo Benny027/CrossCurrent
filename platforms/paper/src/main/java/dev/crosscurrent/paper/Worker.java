@@ -25,8 +25,10 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.clock.WorldClocks;
 import org.bukkit.Bukkit;
 import org.bukkit.World;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -149,7 +151,7 @@ final class Worker implements Link.Handler {
     }
 
     boolean isMain() {
-        return Thread.currentThread() == server.serverThread;
+        return Thread.currentThread() == server.getRunningThread();
     }
 
     boolean isLevel(World world) {
@@ -233,7 +235,6 @@ final class Worker implements Link.Handler {
         lastSecond = here();
         safely(this::renew);
         safely(() -> land.saveChanged(tick % 100 < 20));
-        safely(people::saveEveryone);
         safely(land::updateHolds);
         if (peers.keySet().stream().allMatch(p -> p.compareTo(name) > 0)) tellTime();
     }
@@ -273,15 +274,15 @@ final class Worker implements Link.Handler {
     }
 
     void tellTime() {
-        Message.Clock clock = new Message.Clock(level.getDayTime(), level.getLevelData().isRaining(), level.getLevelData().isThundering());
+        Message.Clock clock = new Message.Clock(level.getOverworldClockTime(), level.getWeatherData().isRaining(), level.getWeatherData().isThundering());
         for (Link p : peers.values()) p.send(clock);
     }
 
     private void time(Message.Clock c) {
-        if (Math.abs(level.getDayTime() - c.dayTime()) > 10) level.setDayTime(c.dayTime());
-        if (level.getLevelData().isRaining() == c.raining() && level.getLevelData().isThundering() == c.thundering()) return;
+        if (Math.abs(level.getOverworldClockTime() - c.dayTime()) > 10) level.clockManager().setTotalTicks(level.registryAccess().lookupOrThrow(Registries.WORLD_CLOCK).getOrThrow(WorldClocks.OVERWORLD), c.dayTime());
+        if (level.getWeatherData().isRaining() == c.raining() && level.getWeatherData().isThundering() == c.thundering()) return;
         int long_ = 20 * 60 * 60; // Whoever keeps the time also decides when it ends.
-        level.setWeatherParameters(c.raining() ? 0 : long_, c.raining() ? long_ : 0, c.raining(), c.thundering());
+        server.setWeatherParameters(level, c.raining() ? 0 : long_, c.raining() ? long_ : 0, c.raining(), c.thundering());
     }
 
     // ---- Connections ----

@@ -5,7 +5,7 @@ import javax.swing.JOptionPane;
 
 /** Says what's wrong if Java is too old. This is the only class that an old Java can read, so it's made for Java 8. */
 public final class Start {
-    private static final int NEEDED = 21;
+    private static final int NEEDED = 25;
 
     private Start() {}
 

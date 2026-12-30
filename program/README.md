@@ -10,22 +10,23 @@ a folder for every machine and starts them.
 
 ## Start it
 
-You need [Java 21](https://adoptium.net/temurin/releases/?version=21), Minecraft 1.21.11, and about 5 GB of free memory.
+You need [Java 25](https://adoptium.net/temurin/releases/?version=25), Minecraft 26.3, and about 5 GB of free memory.
 
 1. Make a new folder, for example on your desktop, and put `crosscurrent.jar` in it.
 2. Open a terminal in that folder and run `java -jar crosscurrent.jar`. Double-clicking the jar may work too, and opens a
    window instead.
 3. The first time, it asks if you agree to [Minecraft's EULA](https://aka.ms/MinecraftEULA). Then it downloads
    [Paper](https://papermc.io) and makes the world, which takes a few minutes. Later it only takes a few seconds.
-4. When it says **Ready**, join `localhost` with Minecraft 1.21.11 and your normal account. The border between the two
-   workers is at **x = 0**.
-5. Type `stop` to turn everything off. What you built is still there next time.
+4. When it says **Ready**, type `workers whitelist add YourName`. New Minecraft servers only let in who's on that list.
+5. Join `localhost` with Minecraft 26.3 and your normal account. The border between the two workers is at **x = 0**.
+6. Type `stop` to turn everything off. What you built is still there next time.
 
 | Type this | What it does |
 |---|---|
 | `help` | Shows these |
 | `gui` | Opens the [GUI](../gui). **It has flashing lights and a loud alarm**, and a switch for both |
 | `workers op YourName` | A command on every server. `worker-a op YourName` is only for that one |
+| `workers whitelist add YourName` | Lets that player in. `workers whitelist off` lets in everyone who can reach the server |
 | `stop worker-a`, `start worker-a` | Turns off one server and moves its land to the others first, or turns it on again |
 | `/workers list`, `/help` | [Commands of the master](../master) |
 | `stop` | Turns everything off |
@@ -60,7 +61,7 @@ The computer where you ran the jar is the main one. This puts `worker-b` on anot
 
    To let others in your network join, also set `players=192.168.1.20:25565`.
 3. Start the jar on the main computer again. It writes the addresses into every folder, and says what belongs elsewhere.
-4. Copy the folder `worker-b` to the other computer. It needs Java 21 too.
+4. Copy the folder `worker-b` to the other computer. It needs Java 25 too.
 5. Open a terminal in that folder there, and run `java -jar crosscurrent.jar`. When it says **Joined the cluster**, it
    gets its part of the land.
 
@@ -93,14 +94,17 @@ To start over, turn everything off and delete the folder. **That deletes the wor
 
 ## Good to know
 
-- **It has to be Paper 1.21.11 build 133.** The program downloads the right one and checks it.
+- **It has to be Paper 26.3 build 278.** The program downloads the right one and checks it.
+- **Folders from the 1.21.11 version don't work with this one**, because Minecraft keeps its worlds differently now. Use
+  a new, empty folder. The jar says so and changes nothing if you put it in an old one.
+- **A new worker has its own whitelist and operators.** Add everyone again when you make one.
 - **Paper warns about "offline mode"** in the workers' logs. That's right for a worker: the gateway checks the accounts,
   and the workers refuse everyone who doesn't come from there. Don't change it.
 - **Never share `cluster.key`**, or a folder with it inside. Whoever has it and is in your network can change your world
   and join as any player. If someone got it, turn everything off, delete it in the main folder, start again, and copy the
   folders on other computers again.
 - **To use your own world**, let it make everything once, stop it, and replace `storage/world`. Delete `storage/journal`
-  and `master/master.state` too. The world has to be from 1.21.11, and every chunk in the `area` has to exist already.
+  and `master/master.state` too. The world has to be from 26.3, and every chunk in the `area` has to exist already.
   Nobody has tried this yet, so use a copy.
 
 ## Without the launcher

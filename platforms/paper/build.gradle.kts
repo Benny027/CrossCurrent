@@ -9,7 +9,7 @@ repositories {
 }
 
 // The cluster test gets Paper and unpacks it here, so nothing has to be downloaded for this.
-val paper = rootProject.file("experiments/cluster-test/run/paper")
+val paper = rootProject.file("experiments/cluster-test/run/26.3/paper")
 
 dependencies {
     implementation(project(":protocol"))
@@ -18,7 +18,7 @@ dependencies {
 }
 
 tasks.withType<JavaCompile> {
-    options.release = 21
+    options.release = 25
     options.encoding = "UTF-8"
 }
 

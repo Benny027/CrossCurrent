@@ -16,6 +16,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -27,6 +28,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
@@ -82,7 +84,19 @@ final class Hooks {
      */
     static void entityNumbers(int worker) throws ReflectiveOperationException {
         int start = (Integer.reverse(worker) >>> 1) + ThreadLocalRandom.current().nextInt(1, 1 << 22);
-        ((AtomicInteger) field(Entity.class, "ENTITY_COUNTER").get(null)).set(start);
+        ((AtomicInteger) field(ServerLevel.class, "ENTITY_COUNTER").get(null)).set(start);
+    }
+
+    /**
+     * After a teleport, Paper forgets the first move of a boat that the player steers. When the second one comes in the
+     * same tick, it thinks that the boat went too far, and puts it back. Someone who only changes workers wasn't teleported.
+     */
+    static void notTeleported(ServerGamePacketListenerImpl player) {
+        try {
+            field(ServerGamePacketListenerImpl.class, "justTeleported").set(player, false);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("This isn't the right version of Paper", e);
+        }
     }
 
     private static void journal(RegionDataController data, Path dummy, Land land, boolean blocks) throws IOException, ReflectiveOperationException {
@@ -92,20 +106,20 @@ final class Hooks {
     }
 
     /** Paper looks here for the file of every region first, and always finds the same one. */
-    private static final class OneFile extends Long2ObjectLinkedOpenHashMap<RegionFile> {
-        private final RegionFile file;
+    private static final class OneFile extends Long2ObjectLinkedOpenHashMap<Optional<RegionFile>> {
+        private final Optional<RegionFile> file;
 
         OneFile(RegionFile file) {
-            this.file = file;
+            this.file = Optional.of(file);
         }
 
         @Override
-        public RegionFile get(long key) {
+        public Optional<RegionFile> get(long key) {
             return file;
         }
 
         @Override
-        public RegionFile getAndMoveToFirst(long key) {
+        public Optional<RegionFile> getAndMoveToFirst(long key) {
             return file;
         }
 
@@ -128,7 +142,7 @@ final class Hooks {
 
         @Override
         public DataInputStream getChunkDataInputStream(net.minecraft.world.level.ChunkPos pos) throws IOException {
-            return blocks ? land.read(new ChunkPos(Dimension.OVERWORLD, pos.x, pos.z)) : null;
+            return blocks ? land.read(new ChunkPos(Dimension.OVERWORLD, pos.x(), pos.z())) : null;
         }
 
         @Override
@@ -143,7 +157,7 @@ final class Hooks {
 
         @Override
         protected void write(net.minecraft.world.level.ChunkPos pos, ByteBuffer data) {
-            if (blocks) land.paperSaved(pos.toLong());
+            if (blocks) land.paperSaved(pos.pack());
         }
 
         @Override

@@ -610,9 +610,9 @@ borders.
   so it's fast to read and change. The storage machines (the journal) hold
   the **official copy**, and workers save changes to it.
 - **Format: the same as Paper (Decided).** Player data is stored exactly the
-  way a normal Paper server stores it: `playerdata/<uuid>.dat` (inventory,
-  position, health and so on), `stats/<uuid>.json` and
-  `advancements/<uuid>.json`, inside the world folder. Workers' copies use
+  way a normal Paper server stores it: `players/data/<uuid>.dat` (inventory,
+  position, health and so on), `players/stats/<uuid>.json` and
+  `players/advancements/<uuid>.json`, inside the world folder. Workers' copies use
   the same files.
 - Because it matches Paper, existing worlds can be moved into CrossCurrent
   (and back out) without converting player data, and tools and plugins that

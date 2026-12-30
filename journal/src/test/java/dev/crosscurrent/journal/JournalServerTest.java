@@ -44,10 +44,14 @@ class JournalServerTest {
     void workersGetWhatTheWorldStartsWith() throws Exception {
         Path world = java.nio.file.Files.createDirectories(folder.resolve("server").resolve("world"));
         java.nio.file.Files.write(world.resolve("level.dat"), new byte[] {1, 2, 3});
+        String rules = "dimensions/minecraft/overworld/data/minecraft/game_rules.dat";
+        java.nio.file.Files.createDirectories(world.resolve(rules).getParent());
+        java.nio.file.Files.write(world.resolve(rules), new byte[] {4});
         Message.World first = (Message.World) a.ask(new Message.LoadWorld()).get();
-        assertArrayEquals(new byte[] {1, 2, 3}, first.level());
-        assertEquals(16, first.id().length);
-        assertArrayEquals(first.id(), ((Message.World) b.ask(new Message.LoadWorld()).get()).id(), "It stays the same world");
+        assertEquals(List.of("level.dat", rules), first.files().stream().map(Message.WorldFile::path).toList());
+        assertArrayEquals(new byte[] {1, 2, 3}, first.files().get(0).data());
+        assertArrayEquals(new byte[] {4}, first.files().get(1).data());
+        assertEquals(first.id(), ((Message.World) b.ask(new Message.LoadWorld()).get()).id(), "It stays the same world");
     }
 
     private static Message save(long version, String text) {

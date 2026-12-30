@@ -31,5 +31,5 @@ has it built in. The secret for it is made from `cluster.key`. Whoever has that 
 
 - **Only one gateway.** If it crashes, its players are disconnected.
 - Protection against floods of connections, and letting players in only while the master runs.
-- Minecraft's packet numbers are in `Player`, for 1.21.11. A new Minecraft version needs new ones.
+- Minecraft's packet numbers are in `Player`, for 26.3. A new Minecraft version needs new ones.
 - Chat isn't signed, so Minecraft calls it "not secure".

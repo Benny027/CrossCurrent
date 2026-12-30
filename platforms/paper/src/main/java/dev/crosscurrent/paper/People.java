@@ -23,6 +23,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.gson.GsonComponentSerializer;
@@ -52,6 +53,7 @@ import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.level.storage.TagValueOutput;
 import net.minecraft.world.level.storage.ValueInput;
 import org.bukkit.Location;
+import org.bukkit.event.player.AsyncPlayerPreLoginEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerKickEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
@@ -74,8 +76,11 @@ final class People {
     private final MinecraftServer server;
 
     private final Map<UUID, Arrival> arrivals = new HashMap<>();
+    /** From the storage. Empty for someone new. */
+    private record Loaded(long turn, Optional<CompoundTag> tag) {}
+
     /** What was loaded for someone who's joining right now. Paper asks twice. */
-    private final Map<UUID, Optional<CompoundTag>> joining = new HashMap<>();
+    private final Map<UUID, Loaded> joining = new HashMap<>();
     /** They're here already, but their old worker still runs them. */
     private final Set<UUID> waiting = new HashSet<>();
     private final Map<UUID, Move> moving = new HashMap<>();
@@ -133,21 +138,35 @@ final class People {
     private Optional<CompoundTag> load(UUID id) {
         Arrival arrival = arrivals.get(id);
         if (arrival != null && arrival.tag() != null) return Optional.of(arrival.tag().copy());
-        Optional<CompoundTag> ready = joining.get(id);
-        if (ready != null) return ready.map(CompoundTag::copy);
+        Loaded l = joining.get(id);
+        // Joining with nothing would delete everything the player has.
+        if (l == null) throw new IllegalStateException("The data of a player who's joining is missing");
+        turns.put(id, l.turn());
+        Optional<CompoundTag> tag = l.tag().map(CompoundTag::copy);
+        return arrival != null && arrival.spot() != null ? Optional.of(at(tag.orElseGet(CompoundTag::new), arrival.spot())) : tag;
+    }
+
+    /** Before someone joins, on a thread of their own, so the server doesn't have to wait for the storage. */
+    void prepare(AsyncPlayerPreLoginEvent event) {
+        UUID id = event.getUniqueId();
         try {
+            CompletableFuture<Boolean> brought = new CompletableFuture<>();
+            worker.main(() -> brought.complete(arrivals.containsKey(id) && arrivals.get(id).tag() != null));
+            if (brought.get(10, TimeUnit.SECONDS)) return; // Their old worker still runs them, and sent everything.
             // Claimed first, so nobody can save something newer after it was read.
             long turn = ((Message.Claimed) store.ask(new Message.ClaimPlayer(id)).get(5, TimeUnit.SECONDS)).turn();
             Message.PlayerData data = (Message.PlayerData) store.ask(new Message.LoadPlayer(id)).get(5, TimeUnit.SECONDS);
-            turns.put(id, turn);
-            Optional<CompoundTag> tag = data.found() ? Optional.of(NbtIo.readCompressed(new ByteArrayInputStream(data.data()), NbtAccounter.unlimitedHeap())) : Optional.empty();
-            if (arrival != null && arrival.spot() != null) tag = Optional.of(at(tag.orElseGet(CompoundTag::new), arrival.spot()));
-            joining.put(id, tag);
-            return tag.map(CompoundTag::copy);
+            Loaded l = new Loaded(turn, data.found() ? Optional.of(NbtIo.readCompressed(new ByteArrayInputStream(data.data()), NbtAccounter.unlimitedHeap())) : Optional.empty());
+            CompletableFuture<Void> kept = new CompletableFuture<>();
+            worker.main(() -> {
+                joining.put(id, l);
+                kept.complete(null);
+            });
+            kept.get(10, TimeUnit.SECONDS);
         } catch (Exception e) {
             if (e instanceof InterruptedException) Thread.currentThread().interrupt();
-            // Joining with nothing would delete everything the player has.
-            throw new IllegalStateException("Can't load a player from storage", e);
+            worker.log("Couldn't load " + event.getName() + ": " + e);
+            event.disallow(AsyncPlayerPreLoginEvent.Result.KICK_OTHER, Component.text("Your player data can't be loaded right now. Try again in a moment."));
         }
     }
 
@@ -186,7 +205,11 @@ final class People {
         store.ask(new Message.SavePlayer(p.getUUID(), turn, spot(p), bytes.toByteArray()));
     }
 
-    /** Every second. */
+    /** Everyone once a second, but not all in the same tick. */
+    private void saveSome() {
+        for (ServerPlayer p : here()) if (Math.floorMod(tick + p.getId(), 20) == 0) save(p);
+    }
+
     void saveEveryone() {
         for (ServerPlayer p : here()) save(p);
     }
@@ -202,11 +225,12 @@ final class People {
             if (m != null && tick - m.tick() > MOVE_TICKS) moving.remove(p.getUUID());
             else if (m == null && p.isAlive()) moveIfAway(p);
         }
+        saveSome();
         if (listChanged) showList();
     }
 
     private void moveIfAway(ServerPlayer p) {
-        ChunkPos at = new ChunkPos(Dimension.OVERWORLD, p.chunkPosition().x, p.chunkPosition().z);
+        ChunkPos at = new ChunkPos(Dimension.OVERWORLD, p.chunkPosition().x(), p.chunkPosition().z());
         if (land.leaseOf(at) != null || land.distance(p.getX(), p.getZ(), PAST) < PAST) return;
         String to = land.ownerOf(at);
         Link peer = to == null ? null : worker.peer(to);
@@ -262,6 +286,7 @@ final class People {
         UUID id = p.getUUID();
         joining.remove(id);
         listChanged = true;
+        p.connection.resetPosition(); // Or Paper thinks that the player just came from 0, 0, 0, until its next tick.
         Arrival a = arrivals.remove(id);
         if (a == null) {
             if (event.joinMessage() != null) tellOthers(event.joinMessage());
@@ -269,7 +294,7 @@ final class People {
         }
         event.joinMessage(null);
         waiting.add(id);
-        p.setInvulnerable(true);
+        p.setPermanentlyInvulnerable(true);
         event.getPlayer().setVisibleByDefault(false);
         if (a.last()) worker.later(1, () -> { if (waiting.contains(id)) start(p, a.tag()); });
     }
@@ -282,10 +307,13 @@ final class People {
             ValueInput in = TagValueInput.create(ProblemReporter.DISCARDING, level.registryAccess(), tag);
             p.load(in);
             p.connection.teleport(p.getX(), p.getY(), p.getZ(), p.getYRot(), p.getXRot());
+            p.connection.resetPosition();
             p.loadAndSpawnParentVehicle(in);
+            p.getRootVehicle().getSelfAndPassengers().forEach(worker.mobs()::replaces);
+            Hooks.notTeleported(p.connection); // Getting into the boat is a teleport too.
             p.loadAndSpawnEnderPearls(in);
         } else {
-            p.setInvulnerable(false);
+            p.setPermanentlyInvulnerable(false);
         }
         server.getPlayerList().sendAllPlayerInfo(p);
         server.getPlayerList().sendActivePlayerEffects(p);
@@ -330,7 +358,7 @@ final class People {
         Location at = p.getBukkitEntity().getOpenInventory().getTopInventory().getLocation();
         if (at == null) return;
         ChunkPos chunk = new ChunkPos(Dimension.OVERWORLD, at.getBlockX() >> 4, at.getBlockZ() >> 4);
-        if (ending != null ? ending.contains(chunk) : !land.runs(net.minecraft.world.level.ChunkPos.asLong(chunk.x(), chunk.z()))) p.closeContainer();
+        if (ending != null ? ending.contains(chunk) : !land.runs(net.minecraft.world.level.ChunkPos.pack(chunk.x(), chunk.z()))) p.closeContainer();
     }
 
     // ---- Chat and the player list ----

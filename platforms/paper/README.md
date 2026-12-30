@@ -1,6 +1,6 @@
 # platforms/paper
 
-The Paper worker: a plugin that makes a normal Paper 1.21.11 server run only its part of the world. The rest it can
+The Paper worker: a plugin that makes a normal Paper 26.3 server run only its part of the world. The rest it can
 see, but not change by itself.
 
 It works, on one computer or in a home network. [`crosscurrent.jar`](../../program) puts it in the workers' `plugins` folders by itself.
@@ -30,6 +30,8 @@ It works, on one computer or in a home network. [`crosscurrent.jar`](../../progr
   5 seconds. Paper's own saving is off.
 - **Land on other workers** is shown the way it really is, a moment later. When something here changes it, like
   water that flows over the border or a player who builds there, the owner is asked. It does it or says no.
+- **Players are loaded before they join**, on a thread of their own, so the server never waits for the storage. They're
+  saved every second, spread over its 20 ticks.
 - **Land that nobody runs** is shown the way it was saved last, and can't be changed.
 - **Mobs and items that cross** are handed over in one piece, so there's never one too many or too few.
 
@@ -40,7 +42,7 @@ It works, on one computer or in a home network. [`crosscurrent.jar`](../../progr
 - Pistons don't push over the border.
 - Sounds and particles from the other side can't be noticed, and mobs don't attack players on the other side.
 - Fewer mobs spawn right at a border.
-- Sleeping, scoreboards, statistics, advancements and the operator list are separate on each worker. Commands like
+- Sleeping, scoreboards, statistics, advancements, the whitelist and the operator list are separate on each worker. Commands like
   `/tp` only find players on the same worker.
 - Other plugins only know about their own worker.
 - **A crash loses about the last second** of building and inventory, and up to 5 seconds for mobs and items.
@@ -49,7 +51,7 @@ It works, on one computer or in a home network. [`crosscurrent.jar`](../../progr
 
 - The nether, the end, and making new land. Only chunks that are in the storage already can be seen.
 - Splitting a region, which `core` can already do.
-- Minecraft versions other than 1.21.11.
+- Minecraft versions other than 26.3.
 
 ## Build
 

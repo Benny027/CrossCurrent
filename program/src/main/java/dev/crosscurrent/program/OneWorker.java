@@ -58,6 +58,7 @@ final class OneWorker {
         for (String needed : List.of("paper.jar", ClusterKey.FILE)) {
             if (!Files.exists(Path.of(needed))) throw new Problem("There's no " + needed + " in this folder. Copy the whole folder of this worker again.");
         }
+        MakeWorld.checkVersion(Path.of("paper.jar"));
         Folders.plugin(Path.of("")); // So a new crosscurrent.jar is all it takes to update this folder.
         System.out.println("Starting this worker. The first time, Paper gets the rest of Minecraft from Mojang.");
         Process paper = new ProcessBuilder(command("worker", memory, window, null)).redirectErrorStream(true).start();

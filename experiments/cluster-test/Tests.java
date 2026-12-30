@@ -35,6 +35,7 @@ final class Tests {
         tests.put("belongings", Tests::belongings);
         tests.put("riding", Tests::riding);
         tests.put("death", Tests::death);
+        tests.put("hands", Tests::hands);
         tests.put("gui", Tests::gui);
         tests.put("moves", Tests::moves);
         tests.put("crash", Tests::crash);
@@ -150,7 +151,7 @@ final class Tests {
 
     /** Types a command into a worker's console and gives back the line with one of these texts. */
     static String ask(String worker, String command, String... expected) throws Exception {
-        Path out = Path.of("run", worker + ".txt");
+        Path out = Path.of("run/26.3", worker + ".txt");
         long before = Files.size(out);
         run(worker, command);
         for (int i = 0; i < 250; i++) {
@@ -162,9 +163,9 @@ final class Tests {
     }
 
     static void run(String worker, String command) throws Exception {
-        String pid = Files.readString(Path.of("run", worker + ".pid")).strip();
+        String pid = Files.readString(Path.of("run/26.3", worker + ".pid")).strip();
         if (!ProcessHandle.of(Long.parseLong(pid)).map(ProcessHandle::isAlive).orElse(false)) throw new IOException(worker + " isn't running"); // Writing would never return.
-        Files.writeString(Path.of("run", worker + ".in"), command + "\n");
+        Files.writeString(Path.of("run/26.3", worker + ".in"), command + "\n");
     }
 
     /** Makes sure that the land on both sides of x = 0 belongs to different workers. */
@@ -250,7 +251,7 @@ final class Tests {
             bob.breakBlock(-3, 130, 8);
             soon("Ann sees that Bob breaks her block", 2000, () -> ann.block(-3, 130, 8) == Bot.AIR);
             // Both want the same place at the same time. Whatever happens, everyone has to agree about it.
-            bob.take(37, 35, 64); bob.hold(1); // something else than stone
+            bob.take(37, Bot.COBBLESTONE, 64); bob.hold(1); // something else than stone
             Thread.sleep(200);
             for (int y = 130; y < 134; y++) { ann.use(0, y, 7); bob.use(0, y, 7); Thread.sleep(50); }
             Thread.sleep(700);
@@ -322,14 +323,14 @@ final class Tests {
             soon(west + " runs the player", 3000, () -> workerOf("Ann").equals(west));
             run(west, "clear Ann");
             Thread.sleep(300);
-            ann.take(36, 1, 37); ann.take(40, 35, 5);
+            ann.take(36, 1, 37); ann.take(40, Bot.COBBLESTONE, 5);
             run(west, "experience set Ann 12 levels"); run(west, "effect give Ann minecraft:night_vision 600 0"); run(west, "attribute Ann minecraft:scale base set 0.9");
             Thread.sleep(200);
             ann.fly(8, 130, 8.5);
             soon(east + " runs the player", 3000, () -> workerOf("Ann").equals(east));
             Thread.sleep(300);
             check("blocks in the inventory", ask(east, "clear Ann minecraft:stone 0", "matching", "No items").contains("Found 37 "));
-            check("the player's game shows them", ann.inventory.getOrDefault(36, "").equals("1 x37") && ann.inventory.getOrDefault(40, "").equals("35 x5"));
+            check("the player's game shows them", ann.inventory.getOrDefault(36, "").equals("1 x37") && ann.inventory.getOrDefault(40, "").equals(Bot.COBBLESTONE + " x5"));
             check("experience", ask(east, "experience query Ann levels", "experience levels").contains("12 "));
             check("effects", ask(east, "execute if entity @a[name=Ann,nbt={active_effects:[{id:\"minecraft:night_vision\"}]}]", "Test passed", "Test failed").contains("passed"));
             check("attributes", ask(east, "attribute Ann minecraft:scale base get", "is 0").contains("0.9"));
@@ -362,14 +363,16 @@ final class Tests {
             run(west, "ride Ann mount @e[tag=boat,limit=1]");
             soon("Ann sits in the boat", 2000, () -> ann.vehicle >= 0);
             Thread.sleep(300);
-            for (int i = 0; i < 2; i++) {
-                String to = i == 0 ? east : west, other = i == 0 ? west : east;
-                ann.fly(i == 0 ? 9 : -9, ann.y, 8.5);
+            for (int i = 0; i < 4; i++) {
+                String to = i % 2 == 0 ? east : west, other = i % 2 == 0 ? west : east;
+                ann.inPairs = i >= 2;
+                ann.fly(i % 2 == 0 ? 9 : -9, ann.y, 8.5);
                 soon(to + " runs the player", 3000, () -> workerOf("Ann").equals(to));
                 Thread.sleep(700);
                 check("still in the boat", ann.vehicle >= 0 && ask(to, "execute as Ann on vehicle if entity @s[tag=boat]", "Test passed", "Test failed").contains("passed"));
                 check("there's one boat", ask(to, "execute if entity @e[tag=boat]", "Test passed", "Test failed").contains("Count: 1") && ask(other, "execute if entity @e[tag=boat]", "Test passed", "Test failed").contains("Count: 1"));
             }
+            ann.inPairs = false;
             check("the boat snapped back " + ann.count("vehicle snapped back") + " times", ann.count("vehicle snapped back") == 0);
             run(west, "ride Ann dismount");
             Thread.sleep(300);
@@ -393,6 +396,44 @@ final class Tests {
             ann.fly(8, 130, 8.5);
             soon("and can cross the border again", 3000, () -> workerOf("Ann").equals(east));
             check("still connected", !ann.failed);
+        }
+    }
+
+    /** Swinging an arm and hitting things over the border. Time and weather are the same on both sides. */
+    private static void hands() throws Exception {
+        String west = west(), east = east();
+        try (Bot ann = new Bot("Ann"); Bot bob = new Bot("Bob")) {
+            ann.fly(ann.x, 130, ann.z); ann.fly(-8, 130, 8.5); ann.fly(-1.5, 130, 8.5); // Players only move 3 blocks past the border.
+            bob.fly(bob.x, 130, bob.z); bob.fly(5, 130, 8.5);
+            soon("they're on different workers", 4000, () -> workerOf("Ann").equals(west) && workerOf("Bob").equals(east));
+            soon("Bob sees Ann", 2000, () -> bob.entities.values().stream().anyMatch(e -> Math.abs(e.x + 1.5) < 0.1));
+            for (int i = 0; i < 2; i++) {
+                synchronized (bob) { bob.swung.clear(); }
+                ann.punch();
+                soon("Bob sees Ann swing her arm", 2000, () -> bob.swung.size() == 1 && Math.abs(bob.entities.get(bob.swung.iterator().next()).x + 1.5) < 0.1);
+                Thread.sleep(500);
+            }
+            run(east, "summon minecraft:cow 1.2 130 8.5 {NoAI:1b,NoGravity:1b,Tags:[\"target\"]}");
+            soon("Ann sees a cow on the other side", 2000, () -> ann.entities.values().stream().anyMatch(e -> Math.abs(e.x - 1.2) < 0.1));
+            int cow = ann.entities.entrySet().stream().filter(e -> Math.abs(e.getValue().x - 1.2) < 0.1).findFirst().orElseThrow().getKey();
+            ann.attack(cow);
+            soon("both see that she hits it", 2000, () -> ann.hurt.contains(cow) && bob.hurt.contains(cow));
+            check("it's hurt", ask(east, "execute if entity @e[tag=target,nbt={Health:10.0f}]", "Test passed", "Test failed").contains("failed")
+                    && ask(east, "execute if entity @e[tag=target]", "Test passed", "Test failed").contains("Count: 1"));
+            run(east, "kill @e[tag=target]"); run(east, "kill @e[type=item]");
+
+            for (String from : List.of(west, east)) {
+                String other = from.equals(west) ? east : west, time = from.equals(west) ? "14000" : "1000";
+                run(from, "time set " + time);
+                Thread.sleep(1500);
+                String there = ask(other, "time query time", "time is", "time:", time);
+                check("the time that's set on " + from + " is the same on " + other + ": " + there.replaceAll(".*INFO]: ", ""), there.contains(time));
+                run(from, "weather rain");
+                soon("rain on " + from + " is seen on both sides", 3000, () -> ann.raining && bob.raining);
+                run(from, "weather clear");
+                soon("and so is the sun", 3000, () -> !ann.raining && !bob.raining);
+            }
+            smooth(ann); smooth(bob);
         }
     }
 
@@ -637,7 +678,7 @@ final class Tests {
             bob.fly(bob.x, 130, bob.z); bob.fly(8, 130, 8.5);
             ann.fly(ann.x, 130, ann.z); ann.fly(-12, 130, 8.5);
             soon("Bob is on " + east + ", Ann on " + west, 4000, () -> workerOf("Bob").equals(east) && workerOf("Ann").equals(west));
-            bob.take(36, 1, 64); bob.take(37, 35, 7); bob.hold(0);
+            bob.take(36, 1, 64); bob.take(37, Bot.COBBLESTONE, 7); bob.hold(0);
             Thread.sleep(200);
             bob.use(8, 132, 8);
             run(east, "setblock 8 126 12 minecraft:chest{Items:[{Slot:0b,id:\"minecraft:diamond\",count:3}]}");
@@ -664,7 +705,7 @@ final class Tests {
             check("and the new one", isBlock(west, 8, 133, 8, "stone"));
             check("what's in the chest", ask(west, "data get block 8 126 12 Items", "minecraft:diamond", "Found no", "not a block").contains("count: 3"));
             check("the armor stand, once", ask(west, "execute if entity @e[tag=kept]", "Test passed", "Test failed").contains("Count: 1"));
-            check("Bob's things too", ask(west, "clear Bob minecraft:diorite 0", "matching", "No items").length() > 0 && bob.inventory.getOrDefault(37, "").equals("35 x7"));
+            check("Bob's things too", ask(west, "clear Bob minecraft:diorite 0", "matching", "No items").length() > 0 && bob.inventory.getOrDefault(37, "").equals(Bot.COBBLESTONE + " x7"));
             smooth(bob); smooth(ann);
             part("start", east);
             soon(east + " comes back and gets half", 30000, () -> regions(west) == 4 && regions(east) == 4);
@@ -736,7 +777,7 @@ final class Tests {
             bob.use(8, 134, 8);
             Thread.sleep(2000);
             int from = log.size();
-            String pid = Files.readString(Path.of("run", east + ".pid")).strip();
+            String pid = Files.readString(Path.of("run/26.3", east + ".pid")).strip();
             new ProcessBuilder("kill", "-STOP", pid).start().waitFor();
             try {
                 soon("Bob goes on at " + west, 20000, () -> workerOf("Bob").equals(west) && logged(from, "Lost the connection to " + east));

@@ -31,6 +31,12 @@ final class Disk {
 
     /** Puts a whole file in place at once. Afterward there's either the old one or the new one, never half of it. */
     static void replace(Path file, ByteBuffer... data) throws IOException {
+        replaceUnsynced(file, data);
+        syncFolder(file.getParent());
+    }
+
+    /** For many files at once. It's only sure that the new one stays after syncFolder. */
+    static void replaceUnsynced(Path file, ByteBuffer... data) throws IOException {
         Path next = file.resolveSibling(file.getFileName() + ".tmp");
         try (FileChannel out = FileChannel.open(next, StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)) {
             long at = 0;
@@ -46,7 +52,6 @@ final class Disk {
         } catch (AtomicMoveNotSupportedException e) {
             throw new IOException("This disk can't replace a file in one step: " + file, e);
         }
-        syncFolder(file.getParent());
     }
 
     /** Makes sure that new, moved and deleted files in a folder stay that way. */

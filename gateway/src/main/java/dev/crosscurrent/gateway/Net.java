@@ -30,7 +30,7 @@ import javax.crypto.spec.SecretKeySpec;
 
 /** One Minecraft connection, in Minecraft's packet format. Only one thread may read, but any may send. */
 final class Net implements Closeable {
-    static final int PROTOCOL = 774; // Minecraft 1.21.11
+    static final int PROTOCOL = 777; // Minecraft 26.3
     /** Smaller packets are sent as they are. */
     static final int COMPRESS_FROM = 256;
     private static final int BIGGEST = 1 << 23; // Minecraft's own limit.
@@ -172,6 +172,11 @@ final class Net implements Closeable {
         byte[] packet = new byte[length];
         in.readFully(packet);
         return compressed ? unpack(packet) : packet;
+    }
+
+    /** Whether the next packet has arrived already, at least its beginning. */
+    boolean hasMore() throws IOException {
+        return in.available() > 0;
     }
 
     /** Sends nothing until flush(). */

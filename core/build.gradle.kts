@@ -16,7 +16,7 @@ dependencies {
 }
 
 tasks.withType<JavaCompile> {
-    options.release = 21
+    options.release = 25
     options.encoding = "UTF-8"
 }
 

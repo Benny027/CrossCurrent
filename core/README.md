@@ -19,7 +19,7 @@ Nothing here uses the network, files or the clock. Other modules pass the time i
 
 ## Build and test
 
-You need Java 21 or newer (JDK). From the main folder: `./gradlew build` (`gradlew.bat build` on
+You need Java 25 (JDK). From the main folder: `./gradlew build` (`gradlew.bat build` on
 Windows).
 
 `MessyNetworkTest` runs a pretend master and workers with lost and late messages, clocks that don't

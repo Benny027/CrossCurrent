@@ -22,13 +22,13 @@ dependencies {
 val start by sourceSets.creating
 
 tasks.withType<JavaCompile> {
-    options.release = 21
+    options.release = 25
     options.encoding = "UTF-8"
 }
 
 tasks.named<JavaCompile>(start.compileJavaTaskName) {
     options.release = 8
-    options.compilerArgs.add("-Xlint:-options") // Java 21 warns that it's old. That's the point.
+    options.compilerArgs.add("-Xlint:-options") // Java 25 warns that it's old. That's the point.
 }
 
 tasks.test {

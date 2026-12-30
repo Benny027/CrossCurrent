@@ -13,10 +13,12 @@ import java.io.Closeable;
 import java.io.IOException;
 import java.net.ServerSocket;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalTime;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -39,6 +41,19 @@ public final class JournalServer implements Link.Handler, Closeable {
     /** Someone who's gone for this long has crashed, and isn't only connecting again. */
     private static final long GONE_NANOS = 1_000_000_000;
 
+    /** What a world starts with. The rest of its files is only for the storage. */
+    private static final List<String> WORLD_SETTINGS = List.of(
+            "level.dat",
+            "dimensions/minecraft/overworld/data/minecraft/world_gen_settings.dat",
+            "dimensions/minecraft/overworld/data/minecraft/game_rules.dat",
+            "dimensions/minecraft/overworld/data/minecraft/world_clocks.dat",
+            "dimensions/minecraft/overworld/data/minecraft/weather.dat",
+            "dimensions/minecraft/overworld/data/minecraft/world_border.dat",
+            "dimensions/minecraft/overworld/data/paper/level_overrides.dat",
+            "dimensions/minecraft/overworld/data/paper/metadata.dat");
+    /** Not uid.dat, because then Paper thinks that it's an older world, and converts it. */
+    private static final String WORLD_ID = "crosscurrent.id";
+
     private final String name;
     private final Address at;
     private final ClusterKey key;
@@ -52,12 +67,6 @@ public final class JournalServer implements Link.Handler, Closeable {
     /** Reading and player files. More than one, so a slow read doesn't hold up the others. */
     private final ScheduledExecutorService disk = Executors.newScheduledThreadPool(8, task -> {
         Thread thread = new Thread(task, "disk");
-        thread.setDaemon(true);
-        return thread;
-    });
-    /** Only one, so the saves of a player stay in order. */
-    private final ScheduledExecutorService playerFiles = Executors.newSingleThreadScheduledExecutor(task -> {
-        Thread thread = new Thread(task, "players");
         thread.setDaemon(true);
         return thread;
     });
@@ -86,6 +95,7 @@ public final class JournalServer implements Link.Handler, Closeable {
     /** Moves all saves into the world files. */
     public void compact() {
         try {
+            players.writeFiles();
             if (journal.waitingChunks() == 0) return;
             Journal.Compacted c = journal.compact();
             log("Compacted " + c.chunks() + " saves into " + c.worldFiles() + " world files");
@@ -120,22 +130,28 @@ public final class JournalServer implements Link.Handler, Closeable {
                 open.remove(s.version());
                 return new Message.Answer(true);
             });
-            case Message.LoadWorld w -> onDisk(() -> new Message.World(Files.readAllBytes(world.resolve("level.dat")), worldId()));
-            case Message.LoadPlayer l -> inOrder(() -> players.load(l.player()));
-            case Message.ClaimPlayer c -> inOrder(() -> new Message.Claimed(players.claim(c.player())));
-            case Message.SavePlayer s -> inOrder(() -> new Message.Answer(players.save(s.player(), s.turn(), s.spot(), s.data())));
+            case Message.LoadWorld w -> onDisk(() -> new Message.World(worldSettings(), worldId()));
+            case Message.LoadPlayer l -> onDisk(() -> players.load(l.player()));
+            case Message.ClaimPlayer c -> CompletableFuture.completedFuture(new Message.Claimed(players.claim(c.player())));
+            case Message.SavePlayer s -> players.save(s.player(), s.turn(), s.spot(), s.data()).thenApply(Message.Answer::new);
             default -> Link.Handler.super.asked(link, question);
         };
     }
 
-    /** Paper gives every world one. A world from somewhere else gets it here, in the same format. */
-    private synchronized byte[] worldId() throws IOException {
-        Path file = world.resolve("uid.dat");
-        if (!Files.exists(file)) {
-            UUID id = UUID.randomUUID();
-            Disk.replace(file, ByteBuffer.allocate(16).putLong(id.getMostSignificantBits()).putLong(id.getLeastSignificantBits()).flip());
+    /** Some of them only exist once something was changed. */
+    private List<Message.WorldFile> worldSettings() throws IOException {
+        List<Message.WorldFile> files = new ArrayList<>();
+        for (String path : WORLD_SETTINGS) {
+            Path file = world.resolve(path);
+            if (Files.exists(file)) files.add(new Message.WorldFile(path, Files.readAllBytes(file)));
         }
-        return Files.readAllBytes(file);
+        return files;
+    }
+
+    private synchronized UUID worldId() throws IOException {
+        Path file = world.resolve(WORLD_ID);
+        if (!Files.exists(file)) Disk.replace(file, ByteBuffer.wrap(UUID.randomUUID().toString().getBytes(StandardCharsets.UTF_8)));
+        return UUID.fromString(Files.readString(file).strip());
     }
 
     @Override
@@ -180,16 +196,8 @@ public final class JournalServer implements Link.Handler, Closeable {
     }
 
     private CompletableFuture<Message> onDisk(Work work) {
-        return on(disk, work);
-    }
-
-    private CompletableFuture<Message> inOrder(Work work) {
-        return on(playerFiles, work);
-    }
-
-    private static CompletableFuture<Message> on(ScheduledExecutorService threads, Work work) {
         CompletableFuture<Message> done = new CompletableFuture<>();
-        threads.execute(() -> {
+        disk.execute(() -> {
             try {
                 done.complete(work.run());
             } catch (IOException | RuntimeException e) {
@@ -213,13 +221,11 @@ public final class JournalServer implements Link.Handler, Closeable {
         listener.close();
         links.forEach(Link::close);
         disk.shutdown();
-        playerFiles.shutdown();
         try {
-            playerFiles.awaitTermination(5, TimeUnit.SECONDS);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
+            players.close();
+        } finally {
+            journal.close();
         }
-        journal.close();
     }
 
     /** Tells the master how it's going, for the GUI. */

@@ -73,16 +73,16 @@ final class Rules implements Listener {
     }
 
     private boolean runs(Location at) {
-        return land.runs(net.minecraft.world.level.ChunkPos.asLong(at.getBlockX() >> 4, at.getBlockZ() >> 4));
+        return land.runs(net.minecraft.world.level.ChunkPos.pack(at.getBlockX() >> 4, at.getBlockZ() >> 4));
     }
 
     private boolean runs(Block block) {
-        return land.runs(net.minecraft.world.level.ChunkPos.asLong(block.getX() >> 4, block.getZ() >> 4));
+        return land.runs(net.minecraft.world.level.ChunkPos.pack(block.getX() >> 4, block.getZ() >> 4));
     }
 
     /** Someone else runs it, and is there to be asked. */
     private boolean canAsk(Block block) {
-        LandChunk c = land.chunk(net.minecraft.world.level.ChunkPos.asLong(block.getX() >> 4, block.getZ() >> 4));
+        LandChunk c = land.chunk(net.minecraft.world.level.ChunkPos.pack(block.getX() >> 4, block.getZ() >> 4));
         return c != null && !c.running && c.synced && c.owner != null && worker.peer(c.owner) != null;
     }
 
@@ -343,6 +343,11 @@ final class Rules implements Listener {
     // ---- What everyone should hear ----
 
     @EventHandler(priority = EventPriority.HIGHEST)
+    void on(org.bukkit.event.player.AsyncPlayerPreLoginEvent e) {
+        if (e.getLoginResult() == org.bukkit.event.player.AsyncPlayerPreLoginEvent.Result.ALLOWED) worker.people().prepare(e);
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST)
     void on(PlayerJoinEvent e) {
         worker.people().joined(e);
     }
@@ -370,6 +375,16 @@ final class Rules implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     void on(org.bukkit.event.world.TimeSkipEvent e) {
+        if (worker.isLevel(e.getWorld())) worker.later(1, worker::tellTime);
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    void on(org.bukkit.event.weather.WeatherChangeEvent e) {
+        if (worker.isLevel(e.getWorld())) worker.later(1, worker::tellTime);
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    void on(org.bukkit.event.weather.ThunderChangeEvent e) {
         if (worker.isLevel(e.getWorld())) worker.later(1, worker::tellTime);
     }
 }

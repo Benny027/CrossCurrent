@@ -142,7 +142,11 @@ public final class Main {
     private static void checkWorld(Settings settings) throws IOException, Problem {
         if (!Files.exists(settings.world().resolve("level.dat"))) {
             throw new Problem("There's no world in " + settings.world() + " yet. Make one with: java -jar crosscurrent.jar make-world\n"
-                    + "Or copy your own Minecraft 1.21.11 world there, so that " + settings.world().resolve("level.dat") + " exists.");
+                    + "Or copy your own Minecraft 26.3 world there, so that " + settings.world().resolve("level.dat") + " exists.");
+        }
+        if (!Files.isDirectory(settings.world().resolve(MakeWorld.CHUNKS)) && Files.isDirectory(settings.world().resolve("region"))) {
+            throw new Problem("The world in " + settings.world() + " is from an older Minecraft, and this is for 26.3. Nothing was changed.\n"
+                    + "Use a new, empty folder to start with a new world, or open this one with the older CrossCurrent.");
         }
         int missing = MakeWorld.missing(settings.world(), settings.area());
         if (missing > 0) {

@@ -5,6 +5,7 @@ import dev.crosscurrent.protocol.Message;
 import dev.crosscurrent.secure.Address;
 import dev.crosscurrent.secure.ClusterKey;
 import dev.crosscurrent.secure.SecureConnection;
+import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
@@ -26,7 +27,7 @@ import java.util.concurrent.locks.ReentrantLock;
  * game would send, and keeps what it answers. The worker says when it has taken over, and then the player's game
  * gets all of it in one step, without a loading screen. The same happens if the player's worker crashes.
  *
- * <p>The numbers of the packets are those of Minecraft 1.21.11.
+ * <p>The numbers of the packets are those of Minecraft 26.3.
  */
 final class Player {
     private enum State { HANDSHAKE, STATUS, LOGIN, CONFIG, PLAY }
@@ -184,7 +185,7 @@ final class Player {
 
     void takeOffList(UUID id) {
         locked(() -> {
-            if (state == State.PLAY) client.send(Net.Out.packet(67).varInt(1).put(d -> { d.writeLong(id.getMostSignificantBits()); d.writeLong(id.getLeastSignificantBits()); }).done());
+            if (state == State.PLAY) client.send(Net.Out.packet(70).varInt(1).put(d -> { d.writeLong(id.getMostSignificantBits()); d.writeLong(id.getLeastSignificantBits()); }).done());
         });
     }
 
@@ -246,11 +247,11 @@ final class Player {
                 b.getShort();
                 state = Net.varInt(b) == 1 ? State.STATUS : State.LOGIN;
                 handshake = p;
-                if (state == State.LOGIN && protocol != Net.PROTOCOL) kick("This server needs Minecraft 1.21.11");
+                if (state == State.LOGIN && protocol != Net.PROTOCOL) kick("This server needs Minecraft 26.3");
             }
             case STATUS -> {
                 if (id == 0) {
-                    client.send(Net.Out.packet(0).string("{\"version\":{\"name\":\"1.21.11\",\"protocol\":" + Net.PROTOCOL + "},\"players\":{\"max\":100,\"online\":"
+                    client.send(Net.Out.packet(0).string("{\"version\":{\"name\":\"26.3\",\"protocol\":" + Net.PROTOCOL + "},\"players\":{\"max\":100,\"online\":"
                             + gateway.cluster.online() + "},\"description\":{\"text\":\"CrossCurrent\"}}").done());
                 } else {
                     client.send(p); // Measures the ping.
@@ -273,34 +274,53 @@ final class Player {
 
     private void play(int id, ByteBuffer b, byte[] p) throws IOException {
         switch (id) {
-            case 9 -> { return; } // The player's game signs its chat for one server only, and the next one couldn't check it.
-            case 27 -> {
+            case 10 -> { return; } // The player's game signs its chat for one server only, and the next one couldn't check it.
+            case 28 -> {
                 ping = (int) Math.max(0, now() - b.getLong());
                 return; // The gateway answers the workers itself.
             }
-            case 13 -> information = p;
-            case 42 -> input = p;
-            case 41 -> {
+            case 14 -> information = p;
+            case 43 -> input = p;
+            case 42 -> {
                 ByteBuffer c = b.duplicate();
                 Net.varInt(c);
                 int action = Net.varInt(c);
                 if (action == 1) sprinting = true;
                 if (action == 2) sprinting = false;
             }
-            case 29, 30, 31 -> {
-                if (id != 31) {
+            case 0 -> { // "I'm where you said." That's also a move.
+                Net.varInt(b);
+                x = b.getDouble();
+                y = b.getDouble();
+                z = b.getDouble();
+                yaw = b.getFloat();
+                pitch = b.getFloat();
+                if (next != null && next.placed) {
+                    try {
+                        moveTo(next, x, y, z, yaw, pitch);
+                    } catch (IOException e) {
+                        next.net.close();
+                    }
+                }
+            }
+            // "My tick is over." Without these, the next worker would think that the player moves too often.
+            case 13 -> {
+                if (next != null && next.placed) quietly(next, p);
+            }
+            case 30, 31, 32 -> {
+                if (id != 32) {
                     x = b.getDouble();
                     y = b.getDouble();
                     z = b.getDouble();
                 }
-                if (id != 29) {
+                if (id != 30) {
                     yaw = b.getFloat();
                     pitch = b.getFloat();
                 }
                 // The new worker follows along until it takes over, so the player doesn't snap back.
                 if (next != null && next.placed) quietly(next, p);
             }
-            case 33 -> { // In a boat, on a horse and so on, only that moves.
+            case 34 -> { // In a boat, on a horse and so on, only that moves.
                 x = b.getDouble();
                 y = b.getDouble();
                 z = b.getDouble();
@@ -309,7 +329,7 @@ final class Player {
         }
         if (now != null && !now.over) {
             quietly(now, swapped(now, id, p));
-        } else if (id != 0 && id != 10 && id != 12 && (id < 29 || id > 33) && missed.size() < 200) {
+        } else if (id != 0 && id != 11 && id != 13 && (id < 30 || id > 34) && missed.size() < 200) {
             missed.add(p);
         }
     }
@@ -324,9 +344,12 @@ final class Player {
     }
 
     private byte[] swapped(Backend to, int id, byte[] p) {
-        if (id != 25 && id != 36 && id != 41) return p;
+        if (id != 1 && id != 26 && id != 37 && id != 42 && id != 63) return p;
         ByteBuffer b = ByteBuffer.wrap(p);
         Net.varInt(b);
+        if (id == 63) { // who to spectate (plus one, 0 is nobody)
+            return Net.Out.packet(id).varInt(swap(to, Net.varInt(b) - 1) + 1).done();
+        }
         return Net.Out.packet(id).varInt(swap(to, Net.varInt(b))).rest(b).done();
     }
 
@@ -445,6 +468,7 @@ final class Player {
         }
         if (state == State.PLAY && id == 32) {
             from.over = true;
+            client.flush(); // What came just before this.
             // It handed the player over, or it's turning off. Either way there's another worker for them.
             if (next != null && next.announced) return;
             if (new String(p, StandardCharsets.UTF_8).contains("Server closed")) throw new IOException("Turned off");
@@ -453,7 +477,7 @@ final class Player {
         }
         try {
             toClient(from, p);
-            client.flush();
+            if (!from.net.hasMore()) client.flush(); // Small ones that come together go out together. That's much less work.
         } catch (IOException e) {
             client.close(); // That's the player's connection, not the worker's.
         }
@@ -461,15 +485,16 @@ final class Player {
 
     private void toClient(Backend from, byte[] p) throws IOException {
         int id = Net.id(p);
-        if (state == State.CONFIG && (id == 7 || id == 12)) from.registries.add(Arrays.hashCode(p));
+        if (state == State.CONFIG && (id == 7 || id == 13)) from.registries.add(Arrays.hashCode(p));
         if (state == State.PLAY) {
-            if (id == 43) {
-                from.net.send(alive(27, p));
+            if (id == 45) {
+                quietly(from, alive(28, p)); // It may have handed the player over and closed since.
                 return;
             }
-            if (id == 48) {
+            if (id == 50) {
                 login(from, p);
                 clientSelf = from.self;
+                p[p.length - 2] = 1; // "Accounts are checked here." The worker doesn't know that, because the gateway does it.
             }
             p = translate(from, id, p);
         }
@@ -503,7 +528,7 @@ final class Player {
         Net.varInt(b);
         Net.Out out = Net.Out.packet(id);
         switch (id) {
-            case 1, 2, 5, 35, 41, 51, 52, 53, 54, 66, 76, 81, 91, 97, 99, 100, 123, 129, 130, 133 -> {
+            case 1, 2, 5, 35, 43, 54, 55, 56, 57, 69, 79, 85, 95, 101, 103, 104, 123, 128, 134, 135, 138 -> {
                 int entity = swap(from, Net.varInt(b));
                 if (id == 1) entities.add(entity);
                 return out.varInt(entity).rest(b).done();
@@ -513,7 +538,7 @@ final class Player {
                 for (int i = 0; i < 2; i++) out.varInt(swap(from, Net.varInt(b) - 1) + 1);
                 return out.rest(b).done();
             }
-            case 63 -> { // Chat messages are numbered. The new worker starts at 0 again, but the player's game goes on counting.
+            case 66 -> { // Chat messages are numbered. The new worker starts at 0 again, but the player's game goes on counting.
                 Net.varInt(b);
                 return out.varInt(chatNumber++).rest(b).done();
             }
@@ -521,21 +546,21 @@ final class Player {
                 int entity = swap(from, b.getInt());
                 return out.put(d -> d.writeInt(entity)).rest(b).done();
             }
-            case 98 -> {
+            case 102 -> {
                 int one = swap(from, b.getInt());
                 int two = swap(from, b.getInt());
                 return out.put(d -> { d.writeInt(one); d.writeInt(two); }).done();
             }
-            case 122 -> {
+            case 127 -> {
                 return out.varInt(swap(from, Net.varInt(b))).varInt(swap(from, Net.varInt(b))).rest(b).done();
             }
-            case 75, 105 -> {
-                if (id == 105) out.varInt(swap(from, Net.varInt(b)));
+            case 78, 109 -> {
+                if (id == 109) out.varInt(swap(from, Net.varInt(b)));
                 int count = Net.varInt(b);
                 out.varInt(count);
                 for (int i = 0; i < count; i++) {
                     int entity = swap(from, Net.varInt(b));
-                    if (id == 75) entities.remove(entity);
+                    if (id == 78) entities.remove(entity);
                     out.varInt(entity);
                 }
                 return out.done();
@@ -545,11 +570,11 @@ final class Player {
                 keep(bossBars, bar, Net.varInt(b));
                 return p;
             }
-            case 104 -> {
+            case 108 -> {
                 keep(objectives, Net.string(b), b.get());
                 return p;
             }
-            case 107 -> {
+            case 111 -> {
                 keep(teams, Net.string(b), b.get());
                 return p;
             }
@@ -624,9 +649,9 @@ final class Player {
         while (true) {
             byte[] p = to.net.read();
             switch (Net.id(p)) {
-                case 14 -> to.net.send(knownPacks);
-                // Not the tags (13): they come in a random order, even from identical servers.
-                case 7, 12 -> to.registries.add(Arrays.hashCode(p));
+                case 15 -> to.net.send(knownPacks);
+                // Not the tags (14): they come in a random order, even from identical servers.
+                case 7, 13 -> to.registries.add(Arrays.hashCode(p));
                 case 4 -> to.net.send(alive(4, p));
                 case 2 -> throw new IOException("Kicked while joining");
                 case 3 -> {
@@ -643,22 +668,25 @@ final class Player {
         ByteBuffer b = ByteBuffer.wrap(p);
         Net.varInt(b);
         switch (id) {
-            case 48 -> login(from, p);
-            case 43 -> from.net.send(alive(27, p));
-            case 70 -> { // "You are here." The player already is, so only the gateway answers, and always agrees.
-                from.net.queue(Net.Out.packet(0).varInt(Net.varInt(b)).done());
-                if (!from.placed) from.net.queue(new byte[] {43});
+            case 50 -> login(from, p);
+            case 45 -> from.net.send(alive(28, p));
+            case 73 -> { // "You are here." The player already is, so only the gateway answers, and always agrees.
+                int number = Net.varInt(b);
                 double toX = b.getDouble();
                 double toY = b.getDouble();
                 double toZ = b.getDouble();
                 b.position(b.position() + 24); // speed
-                from.net.send(position(toX, toY, toZ, b.getFloat(), b.getFloat()));
+                float toYaw = b.getFloat();
+                float toPitch = b.getFloat();
+                from.net.queue(Net.Out.packet(0).varInt(number).put(d -> place(d, toX, toY, toZ, toYaw, toPitch)).done());
+                if (!from.placed) from.net.queue(new byte[] {44});
+                moveTo(from, toX, toY, toZ, toYaw, toPitch);
                 from.placed = true;
             }
-            case 11 -> from.net.send(Net.Out.packet(10).put(d -> d.writeFloat(64)).done());
+            case 11 -> from.net.send(Net.Out.packet(11).put(d -> d.writeFloat(64)).done());
             case 32 -> throw new IOException("Kicked");
             // Chunk batches, "start loading", respawn, and chat, which the old worker still shows.
-            case 12, 33, 38, 63, 80, 119 -> {}
+            case 12, 33, 39, 66, 84, 124 -> {}
             case 24 -> {
                 if (Net.string(b).equals(MARKER)) {
                     takeOver(from);
@@ -668,7 +696,7 @@ final class Player {
             }
             default -> {
                 if (id == 0) from.inBundle = !from.inBundle;
-                if (id == 44) {
+                if (id == 46) {
                     from.chunks++;
                     client.compressEarly(p); // Otherwise the switch would have to wait for all of it.
                 }
@@ -706,15 +734,15 @@ final class Player {
         moving = false;
         try {
             entities.remove(clientSelf);
-            Net.Out remove = Net.Out.packet(75).varInt(entities.size());
+            Net.Out remove = Net.Out.packet(78).varInt(entities.size());
             entities.forEach(remove::varInt);
             client.queue(new byte[] {0}); // A bundle: the player's game applies all of it in one tick.
             client.queue(remove.done());
             // Anything the old worker didn't get to anymore: show what's really there.
             client.queue(Net.Out.packet(4).varInt(Integer.MAX_VALUE).done());
             for (UUID bar : bossBars) client.queue(Net.Out.packet(9).put(d -> { d.writeLong(bar.getMostSignificantBits()); d.writeLong(bar.getLeastSignificantBits()); }).varInt(1).done());
-            for (String o : objectives) client.queue(Net.Out.packet(104).string(o).put(d -> d.write(1)).done());
-            for (String t : teams) client.queue(Net.Out.packet(107).string(t).put(d -> d.write(1)).done());
+            for (String o : objectives) client.queue(Net.Out.packet(108).string(o).put(d -> d.write(1)).done());
+            for (String t : teams) client.queue(Net.Out.packet(111).string(t).put(d -> d.write(1)).done());
             client.queue(new byte[] {0});
             entities.clear();
             bossBars.clear();
@@ -726,9 +754,9 @@ final class Player {
             client.close();
             return;
         }
-        if (sprinting) to.net.queue(Net.Out.packet(41).varInt(to.self).varInt(1).varInt(0).done());
+        if (sprinting) to.net.queue(Net.Out.packet(42).varInt(to.self).varInt(1).varInt(0).done());
         if (input != null) to.net.queue(input);
-        to.net.queue(position(x, y, z, yaw, pitch));
+        moveTo(to, x, y, z, yaw, pitch);
         for (byte[] p : missed) to.net.queue(swapped(to, Net.id(p), p));
         to.net.flush();
         missed.clear();
@@ -802,15 +830,22 @@ final class Player {
         }));
     }
 
-    private static byte[] position(double x, double y, double z, float yaw, float pitch) {
-        return Net.Out.packet(30).put(d -> {
-            d.writeDouble(x);
-            d.writeDouble(y);
-            d.writeDouble(z);
-            d.writeFloat(yaw);
-            d.writeFloat(pitch);
+    /** A move that the player's game didn't send itself. Workers only allow one in each tick, so it gets its own. */
+    private static void moveTo(Backend to, double x, double y, double z, float yaw, float pitch) throws IOException {
+        to.net.queue(new byte[] {13});
+        to.net.queue(Net.Out.packet(31).put(d -> {
+            place(d, x, y, z, yaw, pitch);
             d.writeByte(0);
-        }).done();
+        }).done());
+        to.net.send(new byte[] {13});
+    }
+
+    private static void place(DataOutputStream d, double x, double y, double z, float yaw, float pitch) throws IOException {
+        d.writeDouble(x);
+        d.writeDouble(y);
+        d.writeDouble(z);
+        d.writeFloat(yaw);
+        d.writeFloat(pitch);
     }
 
     private void keepAlive() {
@@ -818,7 +853,7 @@ final class Player {
             @Override
             public void run() {
                 locked(() -> {
-                    client.send(Net.Out.packet(43).put(d -> d.writeLong(now())).done());
+                    client.send(Net.Out.packet(45).put(d -> d.writeLong(now())).done());
                     gateway.cluster.later(KEEP_ALIVE_MILLIS, this);
                 });
             }

@@ -6,4 +6,4 @@ include("core", "protocol", "journal", "master", "gateway", "program")
 includeBuild("gui")
 
 // The worker is built against a Paper server that has started once. Without one, everything else still builds.
-if (file("experiments/cluster-test/run/paper/versions").isDirectory) include("platforms:paper")
+if (file("experiments/cluster-test/run/26.3/paper/versions").isDirectory) include("platforms:paper")
