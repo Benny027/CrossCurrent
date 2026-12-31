@@ -13,6 +13,7 @@ dependencies {
     implementation(project(":journal"))
     implementation(project(":master"))
     implementation(project(":gateway"))
+    implementation(project(":map"))
     testImplementation(platform("org.junit:junit-bom:5.11.4"))
     testImplementation("org.junit.jupiter:junit-jupiter")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")

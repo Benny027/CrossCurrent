@@ -78,6 +78,7 @@ All 17 tests take about 10 minutes.
 | `gui` | Everything the GUI shows, and its commands | Works |
 | `moves` | 160 blocks placed while the land moves 4 times | 35 to 55 refused during the moves, 0 lost |
 | `cuts` | Two players build in a region while it's cut in two, and it's put together again | The one in the half that stays notices nothing, 0 of 100 blocks refused. 4 to 8 of 100 refused in the other half, 0 lost |
+| `follow` | Two players far apart in one region, and then together. Nobody types a command | Cut between them after 7 seconds, one piece again when they're together, and neither notices |
 | `cutcrash` | The old or the new owner is killed shortly before, at or after the cut | 20 crashes, nothing that was saved is lost |
 | `crash` | A worker is killed | Its player goes on after about 1 second. The land is run again after about 10 seconds |
 | `loss` | 75 blocks placed nonstop, then a crash | Up to the last 0.9 seconds of building are lost. It depends on when it was saved last |

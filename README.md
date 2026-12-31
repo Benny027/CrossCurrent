@@ -59,7 +59,7 @@ For a sample setup, see the [8-machine example](docs/architecture.md#example-dep
 
 - [ ] **Architecture** (in progress)
 - [ ] Core and protocol (work and are encrypted, no certificates yet)
-- [ ] Master (works, but doesn't react to load yet)
+- [ ] Master (works, and land follows the players and the load)
 - [ ] Chunk journal (works, no second copy yet)
 - [ ] Paper worker (works as a plugin, overworld only)
 - [ ] Gateway (works, only one)
@@ -77,6 +77,7 @@ For a sample setup, see the [8-machine example](docs/architecture.md#example-dep
 | `journal/` | Saves every chunk, and turns the saves into a normal Minecraft world |
 | `master/` | Assigns regions to workers based on load |
 | `gateway/` | The proxy players connect to |
+| `map/` | The lease map: the world from above, with who runs which region |
 | `program/` | Everything in one jar that you run like a Paper server, and **how to use it** |
 | `platforms/paper/` | The PaperMC worker, a plugin |
 | `gui/` | The master GUI, in beta, and a temporary simulator that feeds it |

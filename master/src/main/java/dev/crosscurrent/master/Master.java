@@ -48,9 +48,12 @@ public final class Master implements Closeable {
     private static final int HISTORY = 40;
     private static final int MAX_LOG = 500;
     private static final double GB = 1 << 30;
+    /** What the lease map calls itself. */
+    private static final String MAP = "map";
     private static final DateTimeFormatter CLOCK = DateTimeFormatter.ofPattern("HH:mm:ss");
     private static final List<String> COMMANDS = List.of("/help", "/workers list", "/workers drain <worker>", "/workers resume <worker>",
-            "/region list", "/region info <region>", "/region move <region> <worker>", "/region split <region> <worker>", "/region join <region>", "/machine shutdown <machine>");
+            "/region list", "/region info <region>", "/region move <region> <worker>", "/region split <region> <worker>", "/region join <region>",
+            "/region follow on", "/region follow off", "/machine shutdown <machine>");
 
     /** One program somewhere, for the GUI. */
     private static final class Machine {
@@ -126,6 +129,7 @@ public final class Master implements Closeable {
                 trigger(worker, reason);
             }
         }, now());
+        cluster.follow(!"off".equals(System.getProperty("crosscurrent.follow"))); // For tests, where the land has to stay where it is.
         self.lastReply = now();
         thread.scheduleAtFixedRate(() -> guard(() -> cluster.tick(now())), 0, TICK_MILLIS, TimeUnit.MILLISECONDS);
         thread.scheduleAtFixedRate(() -> guard(this::everySecond), 0, 1, TimeUnit.SECONDS);
@@ -161,6 +165,7 @@ public final class Master implements Closeable {
 
         @Override
         public CompletableFuture<? extends Message> asked(Link link, Message question) {
+            if (question instanceof Message.AskLeases) return CompletableFuture.supplyAsync(Master.this::leases, thread);
             if (!(question instanceof Message.Renew r)) return Link.Handler.super.asked(link, question);
             return CompletableFuture.supplyAsync(() -> {
                 String name = link.other().name();
@@ -190,6 +195,7 @@ public final class Master implements Closeable {
 
     private void joined(Link link) {
         Message.Hello hello = link.other();
+        if (hello.role().equals(MAP)) return; // It only looks, so it isn't one of the machines, and there can be many.
         if (!hello.name().matches("[a-z0-9-]+")) {
             log("Refused " + hello.name() + ": names can only have small letters, numbers and dashes", true);
             link.close();
@@ -214,6 +220,23 @@ public final class Master implements Closeable {
             log(m.name + " joined", false);
             if (hello.role().equals("gateway")) link.send(cluster.map());
         }
+    }
+
+    private Message.Leases leases() {
+        List<Message.LeaseBox> boxes = new ArrayList<>();
+        for (Lease l : cluster.leases()) {
+            Message.LeaseState state = cluster.isExpired(l) ? Message.LeaseState.NOBODY : cluster.isChanging(l) ? Message.LeaseState.CHANGING
+                    : cluster.runs(l) ? Message.LeaseState.RUNS : Message.LeaseState.LOADING;
+            boxes.add(new Message.LeaseBox(l, state, cluster.players(l), cluster.cost(l)));
+        }
+        List<Message.Owner> owners = new ArrayList<>();
+        List<Message.Online> players = new ArrayList<>();
+        for (Cluster.Worker w : cluster.workers()) {
+            Message.Stats s = w.connected && !w.off ? w.stats : null;
+            owners.add(new Message.Owner(w.name, w.connected && !w.off, s == null ? 0 : s.tps(), s == null ? 0 : s.load()));
+            if (s != null) players.addAll(s.players());
+        }
+        return new Message.Leases(cluster.area(), boxes, owners, players);
     }
 
     private void everySecond() {
@@ -327,6 +350,12 @@ public final class Master implements Closeable {
             case "/machine shutdown 3" -> cluster.drain(words[2], true, now());
             case "/region split 4" -> cluster.split(words[2], words[3], now());
             case "/region join 3" -> cluster.join(words[2]);
+            case "/region follow 3" -> {
+                if (!words[2].matches("on|off")) yield "Type /region follow on, or /region follow off";
+                cluster.follow(words[2].equals("on"));
+                log(words[2].equals("on") ? "Land follows the players" : "Land only changes when a worker is too slow", false);
+                yield null;
+            }
             case "/region list 2" -> {
                 List<Lease> all = new ArrayList<>(cluster.leases());
                 all.sort(Comparator.comparingDouble(l -> -cluster.cost(l)));

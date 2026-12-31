@@ -25,6 +25,8 @@ class ClusterTest {
     private Message.RoutingMap map;
     /** Players and what each of them costs, in milliseconds for each tick. */
     private final Map<ChunkPos, Double> crowd = new HashMap<>();
+    /** Players that cost nothing. */
+    private final List<ChunkPos> people = new ArrayList<>();
     private int saves;
     private final List<String> said = new ArrayList<>();
 
@@ -92,6 +94,7 @@ class ClusterTest {
     private Message.Stats stats(List<Lease> leases) {
         double load = 2;
         List<Message.Busy> regions = new ArrayList<>();
+        List<Message.Online> here = new ArrayList<>();
         for (Lease l : leases) {
             Region r = l.region();
             int[] x = new int[(int) r.sizeX()], z = new int[(int) r.sizeZ()];
@@ -103,8 +106,9 @@ class ClusterTest {
                 z[c.getKey().z() - r.minZ()] += (int) (cost * 1000);
             }
             regions.add(new Message.Busy(l.version(), 0, 0, 0, x, z));
+            for (ChunkPos p : people) if (r.contains(p)) here.add(new Message.Online(new UUID(0, here.size()), "Someone", 0, p.x() * 16 + 3, p.z() * 16 + 3));
         }
-        return new Message.Stats(20, load, 0, 0, 0, 0, 0, 0, 0, List.of(), regions);
+        return new Message.Stats(20, load, 0, 0, 0, 0, 0, 0, 0, here, regions);
     }
 
     private double load(String worker) {
@@ -364,6 +368,101 @@ class ClusterTest {
         }
         long changes = said.stream().filter(t -> t.startsWith("Moved") || t.startsWith("Cut") || t.startsWith("Put")).count();
         assertTrue(changes <= 40, changes + " changes in an hour: " + said);
+    }
+
+    private void person(int x, int z) {
+        people.add(new ChunkPos(Dimension.OVERWORLD, x, z));
+    }
+
+    private int people(String worker) {
+        List<Lease> has = workers.get(worker).held.running(now);
+        return (int) people.stream().filter(p -> has.stream().anyMatch(l -> l.region().contains(p))).count();
+    }
+
+    private long changes() {
+        return said.stream().filter(t -> t.startsWith("Moved") || t.startsWith("Cut") || t.startsWith("Put")).count();
+    }
+
+    @Test
+    void landFollowsThePlayersAndIsWholeAgainWithoutThem() {
+        startMaster();
+        for (String w : List.of("worker-a", "worker-b", "worker-c", "worker-d")) join(w);
+        run(15_000);
+        // Four players, each in their own corner of one region.
+        person(-23, -15);
+        person(-14, -15);
+        person(-23, -2);
+        person(-14, -2);
+        run(4_000);
+        assertEquals(8, map.leases().size(), "Not right away");
+        run(60_000);
+        for (String w : workers.keySet()) assertEquals(1, people(w), w + ": " + said);
+        assertEquals(11, map.leases().size());
+        assertEquals(48 * 32, land());
+        long before = changes();
+        run(300_000);
+        assertEquals(before, changes(), "Everyone stays, so the land does too: " + said);
+        people.clear();
+        run(120_000);
+        assertEquals(8, map.leases().size(), "It's all in one piece again: " + said);
+        assertTrue(triggers.isEmpty());
+    }
+
+    @Test
+    void aGroupStaysTogether() {
+        startMaster();
+        for (String w : List.of("worker-a", "worker-b")) join(w);
+        run(15_000);
+        said.clear();
+        for (int i = 0; i < 6; i++) person(-18 + i % 2, -8 + i % 3);
+        run(300_000);
+        assertEquals(8, map.leases().size(), "Nobody gets a border through their group: " + said);
+        assertTrue(changes() <= 1, "And they don't get passed around: " + said);
+    }
+
+    /** Everyone in one place, and a few who aren't. Only a few may be moved at once, and never the whole crowd for a small gain. */
+    @Test
+    void aBigCrowdIsntPassedAround() {
+        startMaster();
+        for (String w : List.of("worker-a", "worker-b", "worker-c", "worker-d")) join(w);
+        run(15_000);
+        for (int i = 0; i < 95; i++) person(-18 + i % 3, -8 + i % 4);
+        for (int i = 0; i < 4; i++) person(-23, -15 + i);
+        String has = workers.keySet().stream().filter(w -> people(w) > 90).findFirst().orElseThrow();
+        for (int i = 0; i < 300; i++) {
+            run(1_000);
+            assertTrue(people(has) >= 95, said.toString());
+        }
+    }
+
+    @Test
+    void walkingPlayersKeepTheLandMovingButNotTooMuch() {
+        startMaster();
+        for (String w : List.of("worker-a", "worker-b", "worker-c", "worker-d")) join(w);
+        run(15_000);
+        said.clear();
+        for (int i = 0; i < 12; i++) person(random.nextInt(48) - 24, random.nextInt(32) - 16);
+        for (int step = 0; step < 600; step++) { // 20 minutes, and a chunk every two seconds
+            people.replaceAll(p -> new ChunkPos(p.dimension(), Math.clamp(p.x() + random.nextInt(3) - 1, -24, 23), Math.clamp(p.z() + random.nextInt(3) - 1, -16, 15)));
+            run(2_000);
+        }
+        assertEquals(48 * 32, land());
+        assertTrue(changes() >= 20, changes() + " changes");
+        assertTrue(changes() <= 200, changes() + " changes: " + said);
+        System.out.println("walking: " + changes() + " changes in 20 minutes, " + map.leases().size() + " leases");
+    }
+
+    @Test
+    void followingCanBeTurnedOff() {
+        startMaster();
+        for (String w : List.of("worker-a", "worker-b")) join(w);
+        run(15_000);
+        said.clear();
+        master.follow(false);
+        person(-23, -15);
+        person(-14, -2);
+        run(120_000);
+        assertEquals(0, changes(), said.toString());
     }
 
     @Test

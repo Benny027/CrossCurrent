@@ -42,7 +42,7 @@ class MasterTest {
             }
             for (Lease l : mine) link.send(new Message.Running(l.version()));
             UUID id = new UUID(1, 2);
-            Message.Stats stats = Vitals.of(20, 7.5, 1000, List.of(new Message.Online(id, "Someone", 12)), List.of(new Message.Busy(mine.getFirst().version(), 1, 2, 3, new int[0], new int[0])));
+            Message.Stats stats = Vitals.of(20, 7.5, 1000, List.of(new Message.Online(id, "Someone", 12, 40, 200)), List.of(new Message.Busy(mine.getFirst().version(), 1, 2, 3, new int[0], new int[0])));
             Message.Renewed renewed = (Message.Renewed) link.ask(new Message.Renew(mine.stream().map(Lease::version).toList(), stats)).get();
             assertEquals(2, renewed.versions().size());
             assertEquals(System.currentTimeMillis(), renewed.now(), 1_000);
@@ -60,6 +60,17 @@ class MasterTest {
             assertEquals(List.of("master", "worker-a"), s.machines().stream().map(ClusterSnapshot.Machine::name).toList());
             assertEquals(7.5, s.workers().getFirst().mspt());
             assertTrue(s.commands().isComplete("/region move overworld.8.0 worker-a"));
+
+            // The lease map asks for the same, and doesn't become one of the machines.
+            Link map = Link.open(SecureConnection.connect(at, key, SecureConnection.MACHINES), Links.me("map", "leasemap"), (l, m) -> {}).start();
+            Message.Leases leases = (Message.Leases) map.ask(new Message.AskLeases()).get();
+            assertEquals(area, leases.area());
+            assertEquals(Set.copyOf(mine), Set.copyOf(leases.boxes().stream().map(Message.LeaseBox::lease).toList()));
+            assertTrue(leases.boxes().stream().allMatch(b -> b.state() == Message.LeaseState.RUNS), leases.boxes().toString());
+            assertEquals(List.of(new Message.Online(id, "Someone", 12, 40, 200)), leases.players());
+            assertEquals(List.of(new Message.Owner("worker-a", true, 20, 7.5)), leases.owners());
+            assertEquals(2, Wire.read(in).machines().size());
+            map.close();
             link.close();
         }
         assertEquals(2, State.read(folder.resolve("state"), 0).leases().size());

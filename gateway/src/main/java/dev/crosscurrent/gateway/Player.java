@@ -154,7 +154,7 @@ final class Player {
     // ---- For the cluster ----
 
     Message.Online online() {
-        return new Message.Online(account.uuid(), account.name(), ping);
+        return new Message.Online(account.uuid(), account.name(), ping, 0, 0);
     }
 
     /** The player crossed a border. */

@@ -12,6 +12,8 @@ It works, on one computer or in a home network. It's part of `crosscurrent.jar`,
 | `State` | What it has to remember when it restarts |
 | `GuiServer` | Sends real numbers to the [GUI](../gui), the same way the simulator does |
 
+The [lease map](../map) asks `Master` who runs what, on the same connection the machines use.
+
 ## What it does
 
 - **Gives every region to a worker** for 10 seconds at a time. Workers ask for more time every second.
@@ -25,8 +27,12 @@ It works, on one computer or in a home network. It's part of `crosscurrent.jar`,
 - **Follows the players.** Workers say how many milliseconds each region takes in every tick, and where in it. A worker
   that needs more than 30 of the 50 for 10 seconds gives something away: a whole region if that helps most, otherwise a
   part of one. It's cut where the two workers end up about equally busy, and not through a group if that can be avoided.
-- **Puts land together again** once all pieces of a region need less than 8 ms together. Land that was just cut or moved
-  stays like that for at least 30 seconds, so it doesn't go back and forth.
+- **Shares the players**, also when nobody is busy. When one worker has at least 2 more than another for 5 seconds, land
+  is cut between them or moves, at most 8 players at a time. With many players the difference has to be bigger. A border never goes through a group
+  just for this, and one player alone never causes a cut.
+- **Puts land together again** once all pieces of a region need less than 8 ms together, and the players would still be
+  shared well. Land that was just cut or moved stays like that for at least 15 seconds, or 30 if a worker was too slow, so
+  it doesn't go back and forth. It never gets bigger than the regions it started with.
 - **Moves land safely.** The new worker loads it first. If anyone isn't ready in time, nothing changes.
 - **Remembers who has what** in a file, so a restart changes nothing.
 
@@ -40,6 +46,7 @@ It works, on one computer or in a home network. It's part of `crosscurrent.jar`,
 | `/region list` | All regions, with their players and how many milliseconds they need |
 | `/region split <region> <worker>` | Cuts a region in two, and gives one part to a worker |
 | `/region join <region>` | Puts the parts of a region together again |
+| `/region follow off`, `/region follow on` | Whether land follows the players. Off means it only changes when a worker is too slow. It's on again after a restart |
 | `/machine shutdown <machine>` | Drains a worker and turns it off. Nothing can turn it on from here yet |
 
 Regions are named after their corner, in chunks: `overworld.-12.0`. When one is cut, the part in the west or north keeps

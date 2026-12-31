@@ -74,6 +74,14 @@ final class Cluster {
     private static final long TOO_SLOW_FOR = 4_000;
     /** Land that was just moved or cut stays like that for a while, so it never goes back and forth. */
     private static final long SETTLE = 30_000;
+    /** How long players have to be shared unevenly before land follows them, so running past a border does nothing. */
+    private static final long UNEVEN_FOR = 5_000;
+    /** Land that followed players may change again sooner than land that was too slow. */
+    private static final long FOLLOW_SETTLE = 15_000;
+    /** Following has to take at least this many players off the worker with the most. */
+    private static final double WORTH_FOLLOWING = 1;
+    /** A worker takes this many players at once. More would have to wait on land that isn't their worker's anymore, and notice it. */
+    private static final int MOST_FOLLOWING = 8;
     /** After a change, workers still report the average from before for this long. */
     private static final long OLD_NUMBERS = 6_000;
 
@@ -124,6 +132,14 @@ final class Cluster {
     private final long whole;
     /** What to say about the change once it's done, or null. */
     private String story;
+    /** How long the land stays like that afterwards. */
+    private long settle = SETTLE;
+    /** Whether land follows the players, also when nobody is busy. */
+    private boolean following = true;
+    /** Since when one worker has many more players than another, or 0. */
+    private long unevenSince;
+    /** Workers say where their players are once a second, so looking more often is no use. */
+    private long nextFollow;
     private Change change;
     private long restUntil;
     /** In a row. */
@@ -271,7 +287,7 @@ final class Cluster {
             else outside.log("Moved " + done.stops().size() + (done.stops().size() == 1 ? " region" : " regions") + " to "
                     + String.join(", ", new java.util.TreeSet<>(done.starts().stream().map(Lease::worker).toList())), false);
             expect(done.stops(), done.starts(), now);
-            if (told) for (Lease l : done.starts()) settled.put(l.version(), now + SETTLE);
+            if (told) for (Lease l : done.starts()) settled.put(l.version(), now + settle);
         }
         for (Change off : events.cancelled()) tellCancelled(off);
         boolean changed = !events.executed().isEmpty() | noteExpired(events.expired());
@@ -364,12 +380,12 @@ final class Cluster {
                 .thenComparing(w -> -land(w.name)).thenComparing(w -> w.name, Comparator.reverseOrder())).orElseThrow().name;
     }
 
-    /** One change at a time: first workers that should be empty, then busy ones, then land that was cut and is quiet now. */
+    /** One change at a time: first workers that should be empty, then busy ones, then players, then land that was cut and is quiet now. */
     private void balance(long now) {
         List<Worker> able = able(now);
         // Land that's still loading somewhere shouldn't move on already.
         if (able.isEmpty() || table.leases().stream().anyMatch(l -> !running.contains(l.version()))) return;
-        if (!empty(able, now) && !relieve(able, now) && !join(able, now)) spread(able, now);
+        if (!empty(able, now) && !relieve(able, now) && !follow(able, now) && !join(able, now)) spread(able, now);
     }
 
     private boolean empty(List<Worker> able, long now) {
@@ -430,6 +446,106 @@ final class Cluster {
         return Math.max(from.load - cost, to.load + cost);
     }
 
+    /** Shares the players evenly: cuts land between them, or moves it. Groups stay together, that's only cut when it's too slow. */
+    private boolean follow(List<Worker> able, long now) {
+        if (!following || able.size() < 2 || now < nextFollow) return false;
+        nextFollow = now + 1_000;
+        List<int[]> players = positions();
+        Map<String, Integer> counts = new HashMap<>();
+        for (Worker w : able) counts.put(w.name, players(w.name, players));
+        List<Worker> most = able.stream().sorted(Comparator.comparingInt((Worker w) -> -counts.get(w.name))).toList();
+        int uneven = uneven(players.size(), able.size());
+        if (counts.get(most.getFirst().name) - counts.get(most.getLast().name) < uneven) {
+            unevenSince = 0;
+            return false;
+        }
+        if (unevenSince == 0) unevenSince = now;
+        if (now - unevenSince < UNEVEN_FOR) return false;
+        for (Worker w : most) {
+            int has = counts.get(w.name);
+            Relief best = null;
+            for (Lease l : leases(w.name)) {
+                if (isSettled(l, now) || !costs.containsKey(l.version()) || players(l.region(), players) == 0) continue;
+                for (Worker to : able) {
+                    if (has - counts.get(to.name) < uneven) continue;
+                    for (Relief r : follows(l, to, has, counts.get(to.name), players)) if (best == null || r.score < best.score) best = r;
+                }
+            }
+            if (best == null || has - best.score < WORTH_FOLLOWING - 0.2) continue;
+            String why = ", because " + w.name + " had " + has + " players and " + best.to.name + " had " + counts.get(best.to.name);
+            if (best.rest == null) move(List.of(best.lease), best.to.name, "Moved " + name(best.moves) + " to " + best.to.name + why, now);
+            else cut(best.lease, best.rest, best.moves, best.to.name, why, now);
+            settle = FOLLOW_SETTLE;
+            unevenSince = 0; // And the next one after a look at how it is then.
+            return true;
+        }
+        return false;
+    }
+
+    /** With many players, a few more or less on one worker don't matter. */
+    private static int uneven(int players, int workers) {
+        return Math.max(2, players / workers / 2);
+    }
+
+    /** The score is how many players the fuller of the two would have, and a bit more if it isn't a nice place for a border. */
+    private List<Relief> follows(Lease l, Worker to, int has, int other, List<int[]> players) {
+        Region r = l.region();
+        double near = Math.min(0.09, touching(r, to.name) * 0.002);
+        List<Relief> all = new ArrayList<>();
+        int here = players(r, players);
+        if (to.load + cost(l) < ROOM && isWorthIt(here, has, other)) all.add(new Relief(l, r, null, to, cost(l), Math.max(has - here, other + here) - near));
+        for (Cut cut : cuts(r, costs.get(l.version()))) {
+            int first = players(cut.first, players);
+            // Everyone who's two chunks or less from the line would see the other side all the time.
+            boolean west = cut.first.maxX() != r.maxX();
+            int line = west ? cut.second.minX() : cut.second.minZ();
+            long close = players.stream().filter(p -> isIn(r, p) && (west ? p[0] : p[1]) >= line - 2 && (west ? p[0] : p[1]) < line + 2).count();
+            // Of all the lines between two groups, the one that cuts the land most evenly.
+            double border = 0.1 + close * 0.5 + 0.05 * Math.abs(cut.first.chunks() - cut.second.chunks()) / r.chunks();
+            if (to.load + cut.firstCost < ROOM && isWorthIt(first, has, other)) all.add(new Relief(l, cut.first, cut.second, to, cut.firstCost, Math.max(has - first, other + first) + border - near));
+            int second = here - first;
+            if (to.load + cut.secondCost < ROOM && isWorthIt(second, has, other)) all.add(new Relief(l, cut.second, cut.first, to, cut.secondCost, Math.max(has - second, other + second) + border - near));
+        }
+        return all;
+    }
+
+    /** Not when most of them only trade places, like a whole crowd that goes from one worker to an empty one. */
+    private static boolean isWorthIt(int moving, int has, int other) {
+        return moving > 0 && moving <= MOST_FOLLOWING && has - Math.max(has - moving, other + moving) >= moving / 2.0;
+    }
+
+    /** The chunk of every player. Which worker says it doesn't matter, so this is right at any moment, also during a change. */
+    private List<int[]> positions() {
+        List<int[]> all = new ArrayList<>();
+        for (Worker w : workers.values()) {
+            if (w.connected && !w.off && w.stats != null) for (Message.Online p : w.stats.players()) all.add(new int[] {p.x() >> 4, p.z() >> 4});
+        }
+        return all;
+    }
+
+    private static boolean isIn(Region r, int[] chunk) {
+        return chunk[0] >= r.minX() && chunk[0] <= r.maxX() && chunk[1] >= r.minZ() && chunk[1] <= r.maxZ();
+    }
+
+    private static int players(Region r, List<int[]> players) {
+        return (int) players.stream().filter(p -> isIn(r, p)).count();
+    }
+
+    private int players(String worker, List<int[]> players) {
+        return leases(worker).stream().mapToInt(l -> players(l.region(), players)).sum();
+    }
+
+    /** Whether players would be shared so unevenly after this that the land would follow them right back. */
+    private boolean makesUneven(List<Lease> moves, String to, List<Worker> able) {
+        if (!following) return false;
+        List<int[]> players = positions();
+        int moving = moves.stream().mapToInt(l -> players(l.region(), players)).sum();
+        if (moving == 0) return false;
+        int after = players(to, players) + moving;
+        return able.stream().filter(w -> !w.name.equals(to)).mapToInt(w -> players(w.name, players)
+                - moves.stream().filter(l -> l.worker().equals(w.name)).mapToInt(l -> players(l.region(), players)).sum()).anyMatch(left -> after - left >= uneven(players.size(), able.size()));
+    }
+
     /** Near is what the two rows on each side of the line cost. */
     private record Cut(Region first, Region second, double firstCost, double secondCost, double near) {}
 
@@ -467,9 +583,10 @@ final class Cluster {
             if (others.isEmpty()) {
                 joinAnyway.remove(r);
                 schedule(pieces, List.of(new LeaseTable.Placement(r, to.name)), "Put " + name(r) + " together again on " + to.name, now);
+                if (following) settle = FOLLOW_SETTLE;
                 return true;
             }
-            if (!anyway && to.load + others.stream().mapToDouble(this::cost).sum() >= ROOM) continue;
+            if (!anyway && (to.load + others.stream().mapToDouble(this::cost).sum() >= ROOM || makesUneven(others, to.name, able))) continue;
             joinAnyway.add(r); // Right after this, before anything else wants to move them.
             move(others, to.name, "Moved the pieces of " + name(r) + " to " + to.name, now);
             return true;
@@ -489,6 +606,7 @@ final class Cluster {
             List<Lease> moves = closest(free, least.name, much / 2);
             // Many small ones could still be too much together.
             while (!moves.isEmpty() && least.load + moves.stream().mapToDouble(this::cost).sum() >= ROOM) moves = moves.subList(0, moves.size() - 1);
+            while (!moves.isEmpty() && makesUneven(moves, least.name, able)) moves = moves.subList(0, moves.size() - 1);
             if (moves.isEmpty()) continue;
             move(moves, least.name, null, now);
             return;
@@ -525,6 +643,7 @@ final class Cluster {
     private void schedule(List<Lease> stops, List<LeaseTable.Placement> starts, String story, long now) {
         change = table.schedule(stops.stream().map(Lease::version).toList(), starts, now + LEAD, now);
         this.story = story;
+        this.settle = SETTLE;
         save();
         for (String worker : change.workers()) outside.prepare(worker, change);
     }
@@ -633,6 +752,11 @@ final class Cluster {
         return null;
     }
 
+    void follow(boolean on) {
+        following = on;
+        unevenSince = 0;
+    }
+
     /** Puts all pieces of a region together again, as soon as it can. */
     String join(String region) {
         Lease lease = lease(region).orElse(null);
@@ -660,6 +784,15 @@ final class Cluster {
 
     private Optional<Lease> lease(long version) {
         return table.leases().stream().filter(l -> l.version() == version).findFirst();
+    }
+
+    Region area() {
+        return area;
+    }
+
+    /** Whether its worker has loaded it. */
+    boolean runs(Lease lease) {
+        return running.contains(lease.version());
     }
 
     boolean isExpired(Lease lease) {

@@ -39,6 +39,7 @@ final class Tests {
         tests.put("gui", Tests::gui);
         tests.put("moves", Tests::moves);
         tests.put("cuts", Tests::cuts);
+        tests.put("follow", Tests::follow);
         tests.put("cutcrash", Tests::cutcrash);
         tests.put("cutrestart", Tests::cutrestart);
         tests.put("crash", Tests::crash);
@@ -53,6 +54,7 @@ final class Tests {
         for (String t : chosen) {
             System.out.println("--- " + t);
             try {
+                type("/region follow off");
                 apart();
                 tests.get(t).run();
             } catch (Exception e) {
@@ -217,6 +219,10 @@ final class Tests {
                 soon(east + " runs the player", 3000, () -> workerOf("Walker").equals(east));
                 a.fly(-15, 150, 8);
                 soon(west + " runs the player", 3000, () -> workerOf("Walker").equals(west));
+                int times = i + 1;
+                soon("the chat said both, each time", 2000, () -> { synchronized (a) {
+                    return List.of(west, east).stream().allMatch(w -> a.chat.stream().filter(c -> c.contains("You're on " + w + " now")).count() >= times);
+                } });
             }
             smooth(a);
         }
@@ -704,6 +710,27 @@ final class Tests {
     }
 
     /** A region is cut while people are building in it, also with a crash in the middle, and put together again. */
+    /** Nobody types anything: the land follows the players by itself. */
+    private static void follow() throws Exception {
+        String west = west(), east = east();
+        try (Bot ann = new Bot("Ann"); Bot bob = new Bot("Bob")) {
+            ann.fly(ann.x, 130, ann.z); ann.fly(20, 130, 20);
+            bob.fly(bob.x, 130, bob.z); bob.fly(170, 130, 20); bob.fly(170, 130, 230);
+            soon("both are on " + east, 5000, () -> workerOf("Ann").equals(east) && workerOf("Bob").equals(east));
+            type("/region follow on");
+            soon("the region is cut between them, and each has their own worker", 40000, () -> regions(west) + regions(east) == 9 && !workerOf("Ann").equals(workerOf("Bob")));
+            bob.fly(170, 130, 30); bob.fly(24, 130, 24);
+            soon("Bob is with Ann again", 5000, () -> workerOf("Ann").equals(workerOf("Bob")));
+            soon("and the land is in one piece", 60000, () -> regions(west) + regions(east) == 8);
+            Thread.sleep(12000);
+            check("nobody gets a border between two who stand together", regions(west) + regions(east) == 8 && workerOf("Ann").equals(workerOf("Bob")));
+            smooth(ann); smooth(bob);
+        } finally {
+            type("/region follow off");
+        }
+        soon("it's balanced again", 60000, () -> regions(west) == 4 && regions(east) == 4);
+    }
+
     private static void cuts() throws Exception {
         String west = west(), east = east();
         try (Bot ann = new Bot("Ann"); Bot bob = new Bot("Bob")) {

@@ -1,6 +1,6 @@
 rootProject.name = "crosscurrent"
 
-include("core", "protocol", "journal", "master", "gateway", "program")
+include("core", "protocol", "journal", "master", "gateway", "map", "program")
 
 // The GUI can also be built on its own.
 includeBuild("gui")

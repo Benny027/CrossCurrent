@@ -380,11 +380,11 @@ final class Rules implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     void on(org.bukkit.event.weather.WeatherChangeEvent e) {
-        if (worker.isLevel(e.getWorld())) worker.later(1, worker::tellTime);
+        if (worker.isLevel(e.getWorld())) worker.weatherChanged();
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     void on(org.bukkit.event.weather.ThunderChangeEvent e) {
-        if (worker.isLevel(e.getWorld())) worker.later(1, worker::tellTime);
+        if (worker.isLevel(e.getWorld())) worker.weatherChanged();
     }
 }

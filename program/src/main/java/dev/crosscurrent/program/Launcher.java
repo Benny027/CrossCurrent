@@ -1,6 +1,8 @@
 package dev.crosscurrent.program;
 
+import dev.crosscurrent.map.LeaseMap;
 import dev.crosscurrent.secure.Address;
+import dev.crosscurrent.secure.ClusterKey;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
@@ -27,6 +29,7 @@ final class Launcher {
     private static final String HELP = """
               stop                    turns everything off
               gui                     opens the GUI. It has flashing lights and a loud alarm, with a switch for both
+              leasemap                opens a map of the world, with every region, its lease and who runs it
               /help                   the commands of the master
               worker-a <command>      a command on one server, like: worker-a gamemode creative Steve
               workers <command>       a command on all of them, like: workers op Steve
@@ -135,6 +138,7 @@ final class Launcher {
     /** How many regions are loaded somewhere. */
     private volatile int running;
     private volatile Process gui;
+    private volatile Process map;
 
     private final ClusterSettings settings;
 
@@ -276,6 +280,7 @@ final class Launcher {
         allStopping = true;
         System.out.println("Stopping...");
         if (gui != null) gui.destroy(); // Without the master it would sound the alarm.
+        if (map != null) map.destroy();
         try {
             stop(here("gateway"));
             stop(machines.values().stream().filter(Machine::isWorker).toList());
@@ -326,6 +331,15 @@ final class Launcher {
             System.out.println("Opening the GUI...");
             gui = new ProcessBuilder(MakeWorld.java(), "-jar", Folders.GUI_JAR.toString()).redirectErrorStream(true)
                     .redirectOutput(Path.of("gui", "log.txt").toFile()).start();
+        } else if (line.equals("leasemap")) {
+            if (map != null && map.isAlive()) {
+                System.out.println("The lease map is open already");
+                return;
+            }
+            System.out.println("Opening the lease map...");
+            map = new ProcessBuilder(MakeWorld.java(), "-Xmx512M", "-cp", Path.of("master", "crosscurrent.jar").toString(), LeaseMap.class.getName(),
+                    settings.master().toString(), settings.storage().toString(), ClusterKey.FILE).redirectErrorStream(true)
+                    .redirectOutput(Path.of("gui", "leasemap-log.txt").toFile()).start();
         } else if (words[0].equals("start") && named != null) {
             if (named.runs()) System.out.println(named.name + " is on already");
             else named.start();

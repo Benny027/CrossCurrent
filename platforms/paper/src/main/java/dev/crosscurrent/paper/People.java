@@ -135,7 +135,7 @@ final class People {
     }
 
     List<Message.Online> online() {
-        return here().stream().map(p -> new Message.Online(p.getUUID(), p.getGameProfile().name(), p.connection.latency())).toList();
+        return here().stream().map(p -> new Message.Online(p.getUUID(), p.getGameProfile().name(), p.connection.latency(), p.getBlockX(), p.getBlockZ())).toList();
     }
 
     // ---- Loading and saving ----
@@ -329,6 +329,7 @@ final class People {
         p.getBukkitEntity().setVisibleByDefault(true);
         // Everything before this is what the player should see now. The gateway switches exactly here.
         p.connection.send(new ClientboundCustomPayloadPacket(new DiscardedPayload(Identifier.fromNamespaceAndPath("crosscurrent", "go"), new byte[0])));
+        p.getBukkitEntity().sendMessage(Component.text("You're on " + worker.name() + " now", net.kyori.adventure.text.format.NamedTextColor.GRAY));
         store.ask(new Message.ClaimPlayer(id)).whenComplete((answer, error) -> worker.main(() -> {
             if (server.getPlayerList().getPlayer(id) != p) return;
             if (answer instanceof Message.Claimed c) {

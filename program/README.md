@@ -19,12 +19,14 @@ You need [Java 25](https://adoptium.net/temurin/releases/?version=25), Minecraft
    [Paper](https://papermc.io) and makes the world, which takes a few minutes. Later it only takes a few seconds.
 4. When it says **Ready**, type `workers whitelist add YourName`. New Minecraft servers only let in who's on that list.
 5. Join `localhost` with Minecraft 26.3 and your normal account. The border between the two workers is at **x = 0**.
+   The chat says which worker you're on after every switch.
 6. Type `stop` to turn everything off. What you built is still there next time.
 
 | Type this | What it does |
 |---|---|
 | `help` | Shows these |
 | `gui` | Opens the [GUI](../gui). **It has flashing lights and a loud alarm**, and a switch for both |
+| `leasemap` | Opens the [lease map](../map): the world from above, with a box around every region, its lease and who runs it |
 | `workers op YourName` | A command on every server. `worker-a op YourName` is only for that one |
 | `workers whitelist add YourName` | Lets that player in. `workers whitelist off` lets in everyone who can reach the server |
 | `stop worker-a`, `start worker-a` | Turns off one server and moves its land to the others first, or turns it on again |

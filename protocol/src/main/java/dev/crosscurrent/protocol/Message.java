@@ -64,13 +64,29 @@ public sealed interface Message {
     record Stats(double tps, double load, double cpu, long heapUsed, long heapMax, long memoryUsed, long memoryTotal,
             long diskFree, long networkBytes, List<Online> players, List<Busy> regions) {}
 
-    record Online(UUID id, String name, int ping) {}
+    /** X and z are the block they're on. The gateway doesn't say that, so it's 0 there. */
+    record Online(UUID id, String name, int ping, int x, int z) {}
 
     /**
      * How busy one region is. The last two say where in it: how many microseconds of each tick every row of chunks
      * takes, from west to east and from north to south. Both add up to the same.
      */
     record Busy(long version, int players, int entities, int chunks, int[] fromWest, int[] fromNorth) {}
+
+    // ---- The lease map ----
+
+    /** Who runs what right now, for someone who only looks. Answered with Leases. */
+    record AskLeases() implements Message {}
+
+    record Leases(Region area, List<LeaseBox> boxes, List<Owner> owners, List<Online> players) implements Message {}
+
+    /** Loading: the worker has the lease, but not all of its chunks yet. Nobody: the lease ran out, for example after a crash. */
+    enum LeaseState { RUNS, LOADING, CHANGING, NOBODY }
+
+    /** Millis is how much of each tick the region takes. */
+    record LeaseBox(Lease lease, LeaseState state, int players, double millis) {}
+
+    record Owner(String worker, boolean online, double tps, double load) {}
 
     // ---- Storage ----
 

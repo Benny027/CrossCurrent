@@ -71,7 +71,7 @@ start() {
     running "$1" && return
     case $1 in
     storage) launch storage $RUN java -Xmx512M -jar lib/crosscurrent.jar storage; wait_for storage "Storage ready" 20 ;;
-    master) launch master $RUN java -Xmx256M -jar lib/crosscurrent.jar master; wait_for master "Master ready" 20 ;;
+    master) launch master $RUN java -Xmx256M -Dcrosscurrent.follow=${FOLLOW:-on} -jar lib/crosscurrent.jar master; wait_for master "Master ready" 20 ;;
     gateway) launch gateway $RUN java -Xmx512M -jar lib/crosscurrent.jar gateway; wait_for gateway "Gateway ready" 20 ;;
     worker-?) worker "$1"
         launch "$1" "$RUN/$1" java -Xmx1500M -DbundlerRepoDir=../paper -jar ../paper/paper.jar --nogui ;;
@@ -105,6 +105,7 @@ gui) # It looks for the key next to itself.
 status) for p in storage master worker-a worker-b worker-c worker-d gateway; do running $p && echo "$p runs" || echo "$p is off"; done ;;
 tell) running "$2" && echo "$3" > "$RUN/$2.in" ;;
 check) shift
+    export FOLLOW=off # Also when a test restarts the master. The test "follow" turns it on by itself.
     rm -rf $RUN/bot; mkdir -p $RUN/bot
     javac -d $RUN/bot -cp $RUN/lib/crosscurrent.jar Bot.java Tests.java && java -cp $RUN/bot:$RUN/lib/crosscurrent.jar dev.crosscurrent.gateway.Tests "$@" ;;
 crowd) shift

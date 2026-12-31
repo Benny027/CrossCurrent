@@ -59,6 +59,8 @@ final class Worker implements Link.Handler {
     private Link master;
     private HeldLeases held;
     private final SharedClock clock = new SharedClock();
+    /** While it does what another worker said about the weather. */
+    private boolean toldWeather;
     private boolean clockWasExact = true;
     /** Changes that this worker is ready for, until they're committed or cancelled. */
     private final Map<Long, Change> planned = new HashMap<>();
@@ -273,6 +275,11 @@ final class Worker implements Link.Handler {
                 + " the master's. That's no problem, because everything goes by the master's. Only the times in the logs don't match");
     }
 
+    /** Someone here changed the weather. What another worker said isn't sent back, because it could undo what changed there since. */
+    void weatherChanged() {
+        if (!toldWeather) later(1, this::tellTime);
+    }
+
     void tellTime() {
         Message.Clock clock = new Message.Clock(level.getOverworldClockTime(), level.getWeatherData().isRaining(), level.getWeatherData().isThundering());
         for (Link p : peers.values()) p.send(clock);
@@ -282,7 +289,12 @@ final class Worker implements Link.Handler {
         if (Math.abs(level.getOverworldClockTime() - c.dayTime()) > 10) level.clockManager().setTotalTicks(level.registryAccess().lookupOrThrow(Registries.WORLD_CLOCK).getOrThrow(WorldClocks.OVERWORLD), c.dayTime());
         if (level.getWeatherData().isRaining() == c.raining() && level.getWeatherData().isThundering() == c.thundering()) return;
         int long_ = 20 * 60 * 60; // Whoever keeps the time also decides when it ends.
-        server.setWeatherParameters(level, c.raining() ? 0 : long_, c.raining() ? long_ : 0, c.raining(), c.thundering());
+        toldWeather = true;
+        try {
+            server.setWeatherParameters(level, c.raining() ? 0 : long_, c.raining() ? long_ : 0, c.raining(), c.thundering());
+        } finally {
+            toldWeather = false;
+        }
     }
 
     // ---- Connections ----
