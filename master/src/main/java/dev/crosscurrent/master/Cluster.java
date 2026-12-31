@@ -80,6 +80,8 @@ final class Cluster {
     private static final long FOLLOW_SETTLE = 15_000;
     /** Following has to take at least this many players off the worker with the most. */
     private static final double WORTH_FOLLOWING = 1;
+    /** What it counts, in players, when someone who follows would still have land of the old worker around them. */
+    private static final double LEFT_BEHIND = 0.5;
     /** A worker takes this many players at once. More would have to wait on land that isn't their worker's anymore, and notice it. */
     private static final int MOST_FOLLOWING = 8;
     // Only when regions are made around players. In chunks.
@@ -536,7 +538,9 @@ final class Cluster {
                 for (Worker to : able) {
                     if (has - counts.get(to.name) < uneven) continue;
                     for (Relief r : follows(l, to, has, counts.get(to.name), players)) {
-                        if ((best == null || r.score < best.score) && (!aroundPlayers || takesEverything(r))) best = r;
+                        if (best != null && r.score >= best.score) continue; // It can only get worse.
+                        double score = r.score + (aroundPlayers ? leftBehind(r) * LEFT_BEHIND : 0);
+                        if (best == null || score < best.score) best = new Relief(r.lease, r.moves, r.rest, r.to, r.cost, score);
                     }
                 }
             }
@@ -552,15 +556,16 @@ final class Cluster {
     }
 
     /**
-     * Someone who's on their way somewhere has land ahead of them that isn't joined to the rest yet. If only the land
-     * they're on went to another worker, they'd change to that one, and a moment later back again.
+     * How many of those who'd go along still have other land of the old worker around them. Someone who's on their way
+     * there would change to the new worker, and a moment later back again. For one player that isn't worth it. But when
+     * many fly around, there's always someone like that, and it can't keep everyone else on a full worker.
      */
-    private boolean takesEverything(Relief r) {
+    private long leftBehind(Relief r) {
         List<Region> others = leases(r.lease.worker()).stream().filter(l -> l != r.lease).map(Lease::region).toList();
-        return people().stream().filter(p -> isIn(r.moves, p)).allMatch(p -> {
+        return people().stream().filter(p -> isIn(r.moves, p)).filter(p -> {
             Region needs = Zones.around(p.x, p.z, NEED, area).orElseThrow();
-            return others.stream().noneMatch(needs::overlaps);
-        });
+            return others.stream().anyMatch(needs::overlaps);
+        }).count();
     }
 
     /** With many players, a few more or less on one worker don't matter. */

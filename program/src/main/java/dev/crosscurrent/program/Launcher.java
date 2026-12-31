@@ -1,5 +1,7 @@
 package dev.crosscurrent.program;
 
+import dev.crosscurrent.core.Region;
+import dev.crosscurrent.gateway.Bots;
 import dev.crosscurrent.map.LeaseMap;
 import dev.crosscurrent.secure.Address;
 import dev.crosscurrent.secure.ClusterKey;
@@ -30,6 +32,8 @@ final class Launcher {
               stop                    turns everything off
               gui                     opens the GUI. It has flashing lights and a loud alarm, with a switch for both
               leasemap                opens a map of the world, with every region, its lease and who runs it
+              bots 4                  lets 4 pretend players fly around, to see the regions follow them. Up to 80
+              bots off                sends them away
               /help                   the commands of the master
               worker-a <command>      a command on one server, like: worker-a gamemode creative Steve
               workers <command>       a command on all of them, like: workers op Steve
@@ -139,6 +143,7 @@ final class Launcher {
     private volatile int running;
     private volatile Process gui;
     private volatile Process map;
+    private volatile Process bots;
 
     private final ClusterSettings settings;
 
@@ -282,6 +287,7 @@ final class Launcher {
         System.out.println("Stopping...");
         if (gui != null) gui.destroy(); // Without the master it would sound the alarm.
         if (map != null) map.destroy();
+        if (bots != null) bots.destroy();
         try {
             stop(here("gateway"));
             stop(machines.values().stream().filter(Machine::isWorker).toList());
@@ -341,6 +347,8 @@ final class Launcher {
             map = new ProcessBuilder(MakeWorld.java(), "-Xmx512M", "-cp", Path.of("master", "crosscurrent.jar").toString(), LeaseMap.class.getName(),
                     settings.master().toString(), settings.storage().toString(), ClusterKey.FILE).redirectErrorStream(true)
                     .redirectOutput(Path.of("gui", "leasemap-log.txt").toFile()).start();
+        } else if (words[0].equals("bots")) {
+            bots(name);
         } else if (words[0].equals("start") && named != null) {
             if (named.runs()) System.out.println(named.name + " is on already");
             else named.start();
@@ -359,6 +367,42 @@ final class Launcher {
             System.out.println(words[0] + " is on " + settings.elsewhere().get(words[0]) + ", so type it there");
         } else {
             System.out.println(HELP);
+        }
+    }
+
+    /** A program of their own, so they can't slow down or crash anything else here. It reads how many there should be. */
+    private void bots(String text) throws IOException {
+        int count = text.equals("off") ? 0 : text.matches("\\d{1,3}") ? Integer.parseInt(text) : -1;
+        if (count < 0 || count > Bots.MOST) {
+            System.out.println("Type how many, up to " + Bots.MOST + ", like: bots 4. To send them away, type: bots off");
+            return;
+        }
+        if (bots == null || !bots.isAlive()) {
+            if (count == 0) {
+                System.out.println("There are no bots");
+                return;
+            }
+            Region area = settings.world().area();
+            bots = new ProcessBuilder(MakeWorld.java(), "-Xmx1G", "-cp", Path.of("master", "crosscurrent.jar").toString(), Bots.class.getName(),
+                    String.valueOf(settings.botsPort()), settings.master().toString(), settings.storage().toString(), ClusterKey.FILE,
+                    String.valueOf(area.minX() * 16), String.valueOf(area.minZ() * 16), String.valueOf(area.maxX() * 16 + 15), String.valueOf(area.maxZ() * 16 + 15))
+                    .redirectErrorStream(true).start();
+            Process now = bots;
+            Thread.ofPlatform().daemon().name("from the bots").start(() -> readBots(now));
+        }
+        PrintWriter to = new PrintWriter(bots.outputWriter(StandardCharsets.UTF_8), true);
+        to.println(count);
+    }
+
+    /** Their gateway says a lot, so only what they say themselves is shown. */
+    private void readBots(Process from) {
+        try (BufferedReader in = from.inputReader(StandardCharsets.UTF_8); PrintWriter out = new PrintWriter(Files.newBufferedWriter(Path.of("gateway", "bots-log.txt")), true)) {
+            for (String line; (line = in.readLine()) != null; ) {
+                out.println(line);
+                if (line.startsWith(Bots.SAYS)) System.out.println(line);
+            }
+        } catch (IOException e) {
+            if (!allStopping) System.out.println(Bots.SAYS + e);
         }
     }
 }

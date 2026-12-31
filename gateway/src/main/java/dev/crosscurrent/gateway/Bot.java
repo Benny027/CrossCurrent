@@ -9,8 +9,6 @@ import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.security.KeyFactory;
 import java.security.SecureRandom;
 import java.security.spec.X509EncodedKeySpec;
@@ -22,10 +20,11 @@ import javax.crypto.Cipher;
  * A pretend player that plays by the same rules as the real game, and notes everything a real player would notice.
  *
  * Bots have no real account, so they use a gateway of their own on another port, with a pretend version of Mojang's
- * login server. It's a second gateway in the same cluster.
+ * login server. It's a second gateway in the same cluster, only reachable from this computer, and it only lets in bots.
  */
 final class Bot implements AutoCloseable {
-    static final int PORT = 25566;
+    /** Where their gateway is. */
+    static int port = 25566;
     static final int STONE = 1, AIR = 0;
     /** The number of the item. */
     static final int COBBLESTONE = 62;
@@ -75,13 +74,12 @@ final class Bot implements AutoCloseable {
     /** In milliseconds. */
     long longestSilence, blankTicks;
 
-    static final Path KEY = Path.of("run/26.3/cluster.key");
-
     static UUID uuid(String name) { return UUID.nameUUIDFromBytes(("Bot:" + name).getBytes(StandardCharsets.UTF_8)); }
 
     static String text(ByteBuffer b) { return new String(b.array(), b.position(), b.remaining(), StandardCharsets.UTF_8); }
 
-    static void startGateway() throws Exception {
+    static void startGateway(int port, Address master, Address storage, ClusterKey key) throws Exception {
+        Bot.port = port;
         HttpServer mojang = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         mojang.createContext("/session/minecraft/hasJoined", e -> {
             Map<String, String> asked = new HashMap<>();
@@ -100,8 +98,7 @@ final class Bot implements AutoCloseable {
         mojang.start();
         Thread.ofPlatform().daemon().start(() -> {
             try {
-                Gateway.run("gateway-bots", new Address("127.0.0.1", PORT), new Address("127.0.0.1", 25600), new Address("127.0.0.1", 25601),
-                        ClusterKey.read(KEY), "http://127.0.0.1:" + mojang.getAddress().getPort());
+                Gateway.run("gateway-bots", new Address("127.0.0.1", port), master, storage, key, "http://127.0.0.1:" + mojang.getAddress().getPort());
             } catch (IOException e) {
                 e.printStackTrace();
                 System.exit(1);
@@ -114,9 +111,9 @@ final class Bot implements AutoCloseable {
         this.name = name;
         Socket socket = new Socket();
         socket.setReceiveBufferSize(1 << 18); // With 99 of them, the Mac would run out of network memory.
-        socket.connect(new InetSocketAddress(InetAddress.getLoopbackAddress(), PORT));
+        socket.connect(new InetSocketAddress(InetAddress.getLoopbackAddress(), port));
         net = new Net(socket);
-        net.queue(Net.Out.packet(0).varInt(Net.PROTOCOL).string("localhost").put(d -> d.writeShort(PORT)).varInt(2).done());
+        net.queue(Net.Out.packet(0).varInt(Net.PROTOCOL).string("localhost").put(d -> d.writeShort(port)).varInt(2).done());
         net.send(Net.Out.packet(0).string(name).put(d -> { d.writeLong(uuid(name).getMostSignificantBits()); d.writeLong(uuid(name).getLeastSignificantBits()); }).done());
         encrypt(net, name, true);
         ByteBuffer in = ByteBuffer.wrap(net.read());
@@ -211,9 +208,14 @@ final class Bot implements AutoCloseable {
 
     /** The speed is in blocks for each tick. */
     void fly(double x, double y, double z, double speed) throws InterruptedException {
-        synchronized (this) { toX = x; toY = y; toZ = z; this.speed = speed; }
-        while (this.speed > 0 && !failed) Thread.sleep(20);
+        head(x, y, z, speed);
+        while (flies() && !failed) Thread.sleep(20);
     }
+
+    /** The same, but doesn't wait. */
+    synchronized void head(double x, double y, double z, double speed) { toX = x; toY = y; toZ = z; this.speed = speed; }
+
+    synchronized boolean flies() { return speed > 0; }
 
     synchronized void say(String message) throws IOException {
         byte[] signature = new byte[256];

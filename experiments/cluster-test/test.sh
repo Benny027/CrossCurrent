@@ -116,13 +116,13 @@ tell) running "$2" && echo "$3" > "$RUN/$2.in" ;;
 check) shift
     export REGIONS=fixed FOLLOW=off # Also when a test restarts the master. The test "follow" turns it on by itself.
     rm -rf $RUN/bot; mkdir -p $RUN/bot
-    javac -d $RUN/bot -cp $RUN/lib/crosscurrent.jar Bot.java Tests.java && java -cp $RUN/bot:$RUN/lib/crosscurrent.jar dev.crosscurrent.gateway.Tests "$@" ;;
+    javac -d $RUN/bot -cp $RUN/lib/crosscurrent.jar Tests.java && java -cp $RUN/bot:$RUN/lib/crosscurrent.jar dev.crosscurrent.gateway.Tests "$@" ;;
 around) shift
     rm -rf $RUN/bot; mkdir -p $RUN/bot
-    javac -d $RUN/bot -cp $RUN/lib/crosscurrent.jar Bot.java Tests.java AroundPlayers.java && java -cp $RUN/bot:$RUN/lib/crosscurrent.jar dev.crosscurrent.gateway.AroundPlayers "$@" ;;
+    javac -d $RUN/bot -cp $RUN/lib/crosscurrent.jar Tests.java AroundPlayers.java && java -cp $RUN/bot:$RUN/lib/crosscurrent.jar dev.crosscurrent.gateway.AroundPlayers "$@" ;;
 crowd) shift
     rm -rf $RUN/bot; mkdir -p $RUN/bot
-    javac -d $RUN/bot -cp $RUN/lib/crosscurrent.jar Bot.java Tests.java Crowd.java && java -Xmx4G ${MOBS:+-Dmobs=$MOBS} -cp $RUN/bot:$RUN/lib/crosscurrent.jar dev.crosscurrent.gateway.Crowd "$@" ;;
+    javac -d $RUN/bot -cp $RUN/lib/crosscurrent.jar Tests.java Crowd.java && java -Xmx4G ${MOBS:+-Dmobs=$MOBS} -cp $RUN/bot:$RUN/lib/crosscurrent.jar dev.crosscurrent.gateway.Crowd "$@" ;;
 kill) running "$2" && kill -9 "$(cat "$RUN/$2.pid")" && echo "$2 crashed." ;;
 stop)
     if [ -n "$2" ]; then stop "$2"; exit; fi

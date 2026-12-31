@@ -467,6 +467,51 @@ class ClusterTest {
         assertTrue(hasLand(people.get(0), Cluster.NEED));
     }
 
+    /** Like the bots: everyone flies from one random place to another, 5 to 12 blocks a second. */
+    @ParameterizedTest
+    @ValueSource(longs = {1, 2, 3, 4, 5, 6})
+    void flyingPlayersAreSharedEvenly(long seed) {
+        random.setSeed(seed);
+        aroundPlayers("worker-a", "worker-b");
+        double[][] all = new double[20][5]; // Where they are, where they go, and how fast.
+        for (double[] f : all) {
+            for (int i = 0; i < 4; i++) f[i] = i % 2 == 0 ? random.nextDouble(-22, 22) : random.nextDouble(-14, 14);
+            f[4] = random.nextDouble(0.3, 0.75);
+            people.add(at((int) Math.floor(f[0]), (int) Math.floor(f[1])));
+        }
+        int gaps = 0, bad = 0, longest = 0, inARow = 0, noLand = 0;
+        int seconds = 600;
+        for (int second = -30; second < seconds; second++) {
+            for (int i = 0; i < all.length; i++) {
+                double[] f = all[i];
+                double far = Math.hypot(f[2] - f[0], f[3] - f[1]);
+                if (far < f[4]) {
+                    f[2] = random.nextDouble(-22, 22);
+                    f[3] = random.nextDouble(-14, 14);
+                } else {
+                    f[0] += (f[2] - f[0]) / far * f[4];
+                    f[1] += (f[3] - f[1]) / far * f[4];
+                }
+                people.set(i, at((int) Math.floor(f[0]), (int) Math.floor(f[1])));
+            }
+            crowd.clear();
+            for (ChunkPos p : people) crowd.merge(p, 0.4, Double::sum);
+            run(1_000);
+            if (second < 0) continue;
+            for (ChunkPos p : people) if (!hasLand(p, 3)) noLand++;
+            int gap = Math.abs(people("worker-a") - people("worker-b"));
+            gaps += gap;
+            inARow = gap >= 8 ? inARow + 1 : 0;
+            if (gap >= 8) bad++;
+            longest = Math.max(longest, inARow);
+        }
+        System.out.printf("flying %d: gap %.1f on average, 8 or more for %d%% of the time and %d s in a row, %d cuts and moves, %d leases, %d without land%n", seed,
+                gaps / (double) seconds, bad * 100 / seconds, longest, changes(), map.leases().size(), noLand);
+        assertTrue(gaps <= 4.5 * seconds, "One worker has far more players: " + said);
+        assertTrue(longest <= 20, "Uneven for " + longest + " seconds: " + said);
+        assertTrue(changes() <= 40, changes() + " changes: " + said);
+    }
+
     /** Everything at once: players everywhere, crashes, frozen workers and new masters. Two may never run the same land. */
     @ParameterizedTest
     @ValueSource(longs = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30})

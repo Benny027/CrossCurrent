@@ -26,6 +26,7 @@ record ClusterSettings(List<String> workers, String memory, boolean windows, Str
     private static final int GUI_PORT = 0;
     private static final int MASTER_PORT = 10;
     private static final int STORAGE_PORT = 11;
+    private static final int BOTS_PORT = 12;
     private static final int WORKER_PORT = 21;
     private static final int PLAYER_PORT = 31;
     /** This many workers have their ports in those two groups. All later ones have two behind each other after that. */
@@ -167,6 +168,11 @@ record ClusterSettings(List<String> workers, String memory, boolean windows, Str
 
     Address storage() {
         return at("storage", STORAGE_PORT);
+    }
+
+    /** Only for the pretend players, and only on this computer. */
+    int botsPort() {
+        return firstPort + BOTS_PORT;
     }
 
     /** Where the other machines reach a worker. */

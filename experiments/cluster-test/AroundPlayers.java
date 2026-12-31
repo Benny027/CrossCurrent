@@ -22,7 +22,7 @@ final class AroundPlayers {
         tests.put("storm", AroundPlayers::storm);
         List<String> chosen = args.length == 0 ? List.copyOf(tests.keySet()) : List.of(args);
         watchCluster();
-        Bot.startGateway();
+        Tests.startGateway();
         for (String t : chosen) {
             System.out.println("--- " + t);
             try {

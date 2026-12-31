@@ -168,6 +168,6 @@ They flew around everywhere, all went to one place, built there between 600 vill
 | File | What it is |
 |---|---|
 | `test.sh` | Builds everything, starts, stops and crashes the parts, and runs the tests |
-| `Bot.java` | A pretend player that notices everything a real one would, and a gateway with a pretend Mojang for it |
+| [`Bot.java`](../../gateway/src/main/java/dev/crosscurrent/gateway/Bot.java) | A pretend player that notices everything a real one would, and a gateway with a pretend Mojang for it. It's in the gateway's folder, because the `bots` command uses it too |
 | `Tests.java` | All the tests. `./test.sh check` runs them all, `./test.sh check crash` only one |
 | `Crowd.java` | Up to 99 pretend players that all go to one place: `./test.sh crowd`. Better with 4 workers and 12 GB of free memory: start with `WORKERS="worker-a worker-b worker-c worker-d" ./test.sh start` |

@@ -13,6 +13,7 @@ It works, on one computer or in a home network. It's part of `crosscurrent.jar`,
 | `Cluster` | Who's there and who runs which land, from the master. Also the player list |
 | `Account` | Asks Mojang about the account, and vouches for the player to the workers |
 | `Seen` | Which chunks the player's game already has, so they aren't sent again |
+| `Bots`, `Bot` | The `bots` command: pretend players that fly around, to see how land follows them. They have a gateway of their own that only this computer reaches and that only lets them in |
 | `Net`, `Decrypting`, `Json` | Minecraft's packets with encryption and compression, and a small JSON reader |
 
 ## How a player moves

@@ -19,6 +19,12 @@ import java.util.function.BooleanSupplier;
 
 /** Checks the whole cluster with pretend players, when it runs with regions=fixed: ./test.sh check [test...] */
 final class Tests {
+    static final java.nio.file.Path KEY = java.nio.file.Path.of("run/26.3/cluster.key");
+
+    static void startGateway() throws Exception {
+        Bot.startGateway(25566, new Address("127.0.0.1", 25600), new Address("127.0.0.1", 25601), ClusterKey.read(KEY));
+    }
+
     static int problems;
     /** Connected the same way as the real GUI. */
     private static SecureConnection gui;
@@ -50,7 +56,7 @@ final class Tests {
         tests.put("storm", Tests::storm);
         List<String> chosen = args.length == 0 ? List.copyOf(tests.keySet()) : List.of(args);
         watchCluster();
-        Bot.startGateway();
+        Tests.startGateway();
         for (String t : chosen) {
             System.out.println("--- " + t);
             try {
@@ -96,7 +102,7 @@ final class Tests {
     }
 
     static void watchCluster() throws IOException {
-        gui = SecureConnection.connect(new Address("127.0.0.1", Wire.PORT), ClusterKey.read(Bot.KEY), SecureConnection.GUI);
+        gui = SecureConnection.connect(new Address("127.0.0.1", Wire.PORT), ClusterKey.read(Tests.KEY), SecureConnection.GUI);
         DataInputStream in = new DataInputStream(new BufferedInputStream(gui.in()));
         if (in.readInt() != Wire.HEADER) throw new IOException("The master and this test are different versions");
         Thread.ofPlatform().daemon().start(() -> {
@@ -448,18 +454,18 @@ final class Tests {
 
     /** Every one of these has to be refused. */
     private static void cheat() throws Exception {
-        Net net = new Net(new Socket(InetAddress.getLoopbackAddress(), Bot.PORT));
+        Net net = new Net(new Socket(InetAddress.getLoopbackAddress(), Bot.port));
         hello(net);
         Bot.encrypt(net, "NotMyAccount", false);
         refused("someone else's name, without their account", net);
 
-        net = new Net(new Socket(InetAddress.getLoopbackAddress(), Bot.PORT));
+        net = new Net(new Socket(InetAddress.getLoopbackAddress(), Bot.port));
         hello(net);
         net.send(new byte[] {3});
         if (Net.id(net.read()) != 1) throw new IllegalStateException("Expected an encryption request");
         refused("skipping the login", net);
 
-        ClusterKey key = ClusterKey.read(Bot.KEY);
+        ClusterKey key = ClusterKey.read(Tests.KEY);
         for (int port : List.of(25590, 25600, 25601, 25611, 25612, 25621, 25622)) {
             net = new Net(new Socket(InetAddress.getLoopbackAddress(), port));
             hello(net);

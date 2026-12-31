@@ -35,6 +35,7 @@ The [lease map](../map) asks `Master` who runs what, on the same connection the 
 - **Shares the players**, also when nobody is busy. When one worker has at least 2 more than another for 5 seconds, land
   is cut between them or moves, at most 8 players at a time. With many players the difference has to be bigger. A border never goes through a group
   just for this, and one player alone never causes a cut.
+  It rather takes players who don't have other land of the old worker around them, because they could be back there in a moment.
   Land that was just cut or moved stays like that for at least 15 seconds, or 30 if a worker was too slow, so it doesn't
   go back and forth.
 - **Moves land safely.** The new worker loads it first. If anyone isn't ready in time, nothing changes.

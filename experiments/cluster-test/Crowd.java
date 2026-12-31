@@ -24,7 +24,7 @@ final class Crowd {
     public static void main(String[] args) throws Exception {
         int players = args.length > 0 ? Integer.parseInt(args[0]) : 99, seconds = args.length > 1 ? Integer.parseInt(args[1]) : 90;
         Bot.light = true;
-        gui = SecureConnection.connect(new Address("127.0.0.1", Wire.PORT), ClusterKey.read(Bot.KEY), SecureConnection.GUI);
+        gui = SecureConnection.connect(new Address("127.0.0.1", Wire.PORT), ClusterKey.read(Tests.KEY), SecureConnection.GUI);
         DataInputStream in = new DataInputStream(new BufferedInputStream(gui.in()));
         if (in.readInt() != Wire.HEADER) throw new IOException("The master and this test are different versions");
         Thread.ofPlatform().daemon().start(() -> {
@@ -40,7 +40,7 @@ final class Crowd {
                 System.exit(1);
             }
         });
-        Bot.startGateway();
+        Tests.startGateway();
         Thread.ofPlatform().daemon().start(Crowd::watch);
 
         say("--- joining");
