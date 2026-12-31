@@ -15,7 +15,7 @@ import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.io.TempDir;
 
 /** The real program with real connections: one pretend worker, and a pretend GUI that reads what yours reads. */
-@Timeout(30)
+@Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD) // Reading from a connection can't be interrupted.
 class MasterTest {
     private static int freePort() throws IOException {
         try (ServerSocket s = new ServerSocket(0)) { return s.getLocalPort(); }
@@ -42,7 +42,7 @@ class MasterTest {
             }
             for (Lease l : mine) link.send(new Message.Running(l.version()));
             UUID id = new UUID(1, 2);
-            Message.Stats stats = Vitals.of(20, 7.5, 1000, List.of(new Message.Online(id, "Someone", 12)), List.of(new Message.Busy(mine.getFirst().version(), 1, 2, 3)));
+            Message.Stats stats = Vitals.of(20, 7.5, 1000, List.of(new Message.Online(id, "Someone", 12)), List.of(new Message.Busy(mine.getFirst().version(), 1, 2, 3, new int[0], new int[0])));
             Message.Renewed renewed = (Message.Renewed) link.ask(new Message.Renew(mine.stream().map(Lease::version).toList(), stats)).get();
             assertEquals(2, renewed.versions().size());
             assertEquals(System.currentTimeMillis(), renewed.now(), 1_000);
@@ -55,7 +55,7 @@ class MasterTest {
             do {
                 s = Wire.read(in);
                 for (ClusterSnapshot.LogLine l : s.newLog()) log.add(l.text());
-            } while (s.players().isEmpty() || s.workers().getFirst().healthy() < 2 || log.stream().noneMatch(l -> l.contains("blocks 0, 0 to 127, 255, 1 players, worker-a")));
+            } while (s.players().isEmpty() || s.workers().getFirst().healthy() < 2 || log.stream().noneMatch(l -> l.contains("blocks 0, 0 to 127, 255, 1 players, 0.0 ms, worker-a")));
             assertEquals(new ClusterSnapshot.Player("Someone", "worker-a", 12), s.players().getFirst());
             assertEquals(List.of("master", "worker-a"), s.machines().stream().map(ClusterSnapshot.Machine::name).toList());
             assertEquals(7.5, s.workers().getFirst().mspt());

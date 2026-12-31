@@ -58,6 +58,9 @@ final class Bot implements AutoCloseable {
     boolean raining;
     /** Item number and count per slot, for the player's own inventory. */
     final Map<Integer, String> inventory = new TreeMap<>();
+    /** For many bots at once: they know which chunks they have, but not what's in them. */
+    static boolean light;
+    private static final int[][] NOTHING = new int[0][];
     private final Map<Long, int[][]> chunks = new HashMap<>();
     double x, y, z;
     private double toX, toY, toZ, speed;
@@ -109,7 +112,10 @@ final class Bot implements AutoCloseable {
 
     Bot(String name) throws Exception {
         this.name = name;
-        net = new Net(new Socket(InetAddress.getLoopbackAddress(), PORT));
+        Socket socket = new Socket();
+        socket.setReceiveBufferSize(1 << 18); // With 99 of them, the Mac would run out of network memory.
+        socket.connect(new InetSocketAddress(InetAddress.getLoopbackAddress(), PORT));
+        net = new Net(socket);
         net.queue(Net.Out.packet(0).varInt(Net.PROTOCOL).string("localhost").put(d -> d.writeShort(PORT)).varInt(2).done());
         net.send(Net.Out.packet(0).string(name).put(d -> { d.writeLong(uuid(name).getMostSignificantBits()); d.writeLong(uuid(name).getLeastSignificantBits()); }).done());
         encrypt(net, name, true);
@@ -284,9 +290,9 @@ final class Bot implements AutoCloseable {
             case 50 -> { self = b.getInt(); note("new login"); }
             case 66 -> {
                 if (Net.varInt(b) != chatNumber++) note("chat number wrong"); // The real game disconnects.
-                chat.add(text(b));
+                { if (!light) chat.add(text(b)); }
             }
-            case 124, 33 -> chat.add(text(b));
+            case 124, 33 -> { if (!light) chat.add(text(b)); }
             case 71 -> list(b);
             case 70 -> { for (int n = Net.varInt(b); n > 0; n--) list.remove(new UUID(b.getLong(), b.getLong())); }
             case 123 -> swung.add(Net.varInt(b));
@@ -310,8 +316,12 @@ final class Bot implements AutoCloseable {
             }
             case 45 -> net.send(Net.Out.packet(28).rest(b).done());
             case 11 -> net.send(Net.Out.packet(11).put(d -> d.writeFloat(64)).done());
-            case 4 -> acknowledged = Math.max(acknowledged, Net.varInt(b));
-            case 46 -> { chunks.put(key(b.getInt(), b.getInt()), sections(b)); loadedChunks++; }
+            case 4 -> {
+                int number = Net.varInt(b);
+                // At a switch the gateway says this for everything at once. The new worker's own answer comes after that.
+                if (number != Integer.MAX_VALUE) acknowledged = Math.max(acknowledged, number);
+            }
+            case 46 -> { chunks.put(key(b.getInt(), b.getInt()), light ? NOTHING : sections(b)); loadedChunks++; }
             case 38 -> { int cz = b.getInt(), cx = b.getInt(); chunks.remove(key(cx, cz)); }
             case 8 -> { long at = b.getLong(); change((int) (at >> 38), (int) (at << 52 >> 52), (int) (at << 26 >> 38), Net.varInt(b)); }
             case 86 -> {
@@ -390,6 +400,7 @@ final class Bot implements AutoCloseable {
     }
 
     private void change(int x, int y, int z, int state) {
+        if (light) return;
         int[][] chunk = chunks.get(key(x >> 4, z >> 4));
         if (chunk != null) chunk[(y + 64) >> 4][(y & 15) << 8 | (z & 15) << 4 | x & 15] = state;
     }

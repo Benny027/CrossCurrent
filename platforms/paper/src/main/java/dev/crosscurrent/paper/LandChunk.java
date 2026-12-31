@@ -25,6 +25,8 @@ final class LandChunk {
     /** Which bytes from the storage it was last made of. */
     long seen;
     boolean savedOnce;
+    /** How long its mobs, players and machines took since it was last asked. */
+    long nanos;
     /** What was last saved of its mobs and items. */
     long savedEntities;
 

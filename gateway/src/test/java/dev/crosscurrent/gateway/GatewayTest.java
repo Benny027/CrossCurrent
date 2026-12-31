@@ -104,6 +104,74 @@ class GatewayTest {
 
     /** Anyone can send this before they're logged in, so it may not cost any memory. */
     @Test
+    void decryptsLikeMinecraft() throws Exception {
+        java.util.Random random = new java.util.Random(4);
+        byte[] secret = new byte[16], text = new byte[50_000];
+        random.nextBytes(secret);
+        random.nextBytes(text);
+        javax.crypto.Cipher cipher = javax.crypto.Cipher.getInstance("AES/CFB8/NoPadding");
+        cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, new javax.crypto.spec.SecretKeySpec(secret, "AES"), new javax.crypto.spec.IvParameterSpec(secret));
+        Decrypting in = new Decrypting(new java.io.ByteArrayInputStream(cipher.doFinal(text)), secret);
+        byte[] read = new byte[text.length];
+        for (int at = 0; at < read.length; ) at += in.read(read, at, Math.min(read.length - at, 1 + random.nextInt(random.nextBoolean() ? 20 : 9_000)));
+        assertArrayEquals(text, read);
+        assertEquals(-1, in.read());
+    }
+
+    private static byte[] chunk(int x, int z, int what) {
+        return Net.Out.packet(46).put(d -> { d.writeInt(x); d.writeInt(z); }).varInt(0).put(d -> d.writeInt(what)).done();
+    }
+
+    private static long block(long x, long y, long z) {
+        return (x & 0x3ffffff) << 38 | (z & 0x3ffffff) << 12 | y & 0xfff;
+    }
+
+    @Test
+    void onlyChunksThatAreExactlyTheSameCountAsSeen() {
+        byte[] chunk = chunk(-3, 7, 1);
+        List<byte[]> changes = List.of(
+                Net.Out.packet(8).put(d -> d.writeLong(block(-48, 64, 112))).varInt(1).done(),
+                Net.Out.packet(6).put(d -> d.writeLong(block(-33, -60, 127))).done(),
+                Net.Out.packet(7).put(d -> d.writeLong(block(-32, 64, 112))).done(), // A piston next to it
+                Net.Out.packet(86).put(d -> d.writeLong(-3L << 42 | 7L << 20 | 4)).done(),
+                Net.Out.packet(49).varInt(-3).varInt(7).done(),
+                Net.Out.packet(38).put(d -> { d.writeInt(7); d.writeInt(-3); }).done(),
+                Net.Out.packet(84).done());
+        for (byte[] change : changes) {
+            Seen seen = new Seen();
+            assertFalse(seen.has(chunk));
+            seen.sent(46, chunk);
+            assertTrue(seen.has(chunk(-3, 7, 1)));
+            assertFalse(seen.has(chunk(-3, 7, 2)));
+            assertFalse(seen.has(chunk(7, -3, 1)));
+            seen.sent(8, Net.Out.packet(8).put(d -> d.writeLong(block(-49, 64, 112))).varInt(1).done()); // The chunk next to it
+            assertTrue(seen.has(chunk));
+            seen.sent(Net.id(change), change);
+            assertFalse(seen.has(chunk), "After packet " + Net.id(change));
+        }
+        // Height maps: two of them, with one number each. Only the order is different.
+        Net.Out here = Net.Out.packet(46).put(d -> d.writeLong(5)).varInt(2);
+        Net.Out there = Net.Out.packet(46).put(d -> d.writeLong(5)).varInt(2);
+        Net.Out other = Net.Out.packet(46).put(d -> d.writeLong(5)).varInt(2);
+        for (int kind : new int[] {1, 4}) here.varInt(kind).varInt(1).put(d -> d.writeLong(kind * 10));
+        for (int kind : new int[] {4, 1}) there.varInt(kind).varInt(1).put(d -> d.writeLong(kind * 10));
+        for (int kind : new int[] {4, 1}) other.varInt(kind).varInt(1).put(d -> d.writeLong(50 - kind * 10));
+        Seen heights = new Seen();
+        heights.sent(46, here.done());
+        assertTrue(heights.has(there.done()));
+        assertFalse(heights.has(other.done()));
+        Seen far = new Seen();
+        far.viewDistance(8);
+        far.sent(46, chunk);
+        far.sent(46, chunk(-3 + 22, 7, 1));
+        assertTrue(far.has(chunk));
+        far.sent(46, chunk(-3 + 23, 7, 1)); // Takes its place in the player's game.
+        assertFalse(far.has(chunk));
+        far.sent(97, Net.Out.packet(97).varInt(10).done());
+        assertFalse(far.has(chunk(-3 + 23, 7, 1)));
+    }
+
+    @Test
     void lengthsThatCantBeRightAreRefused() {
         for (int length : new int[] {5, 1_000_000_000, Integer.MAX_VALUE, -1}) {
             byte[] packet = new Net.Out().varInt(length).put(d -> d.writeInt(0)).done();

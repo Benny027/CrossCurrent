@@ -66,8 +66,11 @@ public sealed interface Message {
 
     record Online(UUID id, String name, int ping) {}
 
-    /** How busy one region is. */
-    record Busy(long version, int players, int entities, int chunks) {}
+    /**
+     * How busy one region is. The last two say where in it: how many microseconds of each tick every row of chunks
+     * takes, from west to east and from north to south. Both add up to the same.
+     */
+    record Busy(long version, int players, int entities, int chunks, int[] fromWest, int[] fromNorth) {}
 
     // ---- Storage ----
 

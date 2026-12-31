@@ -32,6 +32,7 @@ You start close to the border between the two workers, which is at **x = 0** (F3
 | Walk or fly over x = 0 | Nothing you can see. The GUI shows your player on the other worker |
 | Build, pour water or run redstone over the border | It works like in a normal world |
 | `/region move overworld.0.0 worker-a` in the GUI | That land moves while you're on it. For about half a second you can't build there |
+| `/region split overworld.0.0 worker-a`, later `/region join overworld.0.0` | That region is cut in two, and put together again |
 | `/workers drain worker-b`, later `/workers resume worker-b` | The worker gives away all its land, then gets some back |
 | `./test.sh kill worker-b` | A real crash. You stay in the game. Its land can't be changed for about 10 seconds, then worker-a runs it |
 | `./test.sh start worker-b` | It comes back and gets half the land again |
@@ -64,7 +65,7 @@ there's nothing.
 
 `./test.sh check` lets pretend players try everything, on their own gateway with a pretend Mojang. They notice
 loading screens, snapping back, holes in the world, mobs that show up twice, and blocks that aren't what they should be.
-All 15 tests take about 6 minutes.
+All 17 tests take about 10 minutes.
 
 | Test | What happens | Result |
 |---|---|---|
@@ -75,7 +76,9 @@ All 15 tests take about 6 minutes.
 | `hands` | Swinging an arm, hitting a cow on the other side, time and weather | Seen on both sides, once |
 | `riding`, `death` | Crossing in a boat, and dying on one side and coming back on the other | Work |
 | `gui` | Everything the GUI shows, and its commands | Works |
-| `moves` | 160 blocks placed while the land moves 4 times | 53 to 55 refused during the moves, 0 lost |
+| `moves` | 160 blocks placed while the land moves 4 times | 35 to 55 refused during the moves, 0 lost |
+| `cuts` | Two players build in a region while it's cut in two, and it's put together again | The one in the half that stays notices nothing, 0 of 100 blocks refused. 4 to 8 of 100 refused in the other half, 0 lost |
+| `cutcrash` | The old or the new owner is killed shortly before, at or after the cut | 20 crashes, nothing that was saved is lost |
 | `crash` | A worker is killed | Its player goes on after about 1 second. The land is run again after about 10 seconds |
 | `loss` | 75 blocks placed nonstop, then a crash | Up to the last 0.9 seconds of building are lost. It depends on when it was saved last |
 | `freeze` | A worker hangs, and wakes up later | Its player goes on after about 10 seconds. The old worker can't break anything when it wakes up |
@@ -103,6 +106,24 @@ moved 2 times instead of 4 while everything was still starting. Both passed when
 everything on one Mac: 19.7 TPS or more, nobody disconnected, no pause longer than 0.25 seconds, and 362 switches that
 took 27 ms on average and 159 ms at most. They only flew, and didn't build or fight.
 
+With regions that are cut and joined, all tests ran again on December 30, 2026, on 26.3. One check in `cutcrash` failed: it
+counted 2 blocks as refused that were there. The pretend player hadn't waited for the answer after a switch, which was a
+mistake in the test. After fixing that it passed twice, and the other tests that count blocks passed again too.
+
+**A crowd, on December 30, 2026** (`./test.sh crowd` with 4 workers, 99 pretend players and everything on one Mac)
+
+They flew around everywhere, all went to one place, built there between 600 villagers, walked around together and left.
+
+- The busy region was cut in two after about 15 seconds, and put together again after the crowd had moved on. In the end all
+  land was whole again.
+- 19 TPS or more all the time. Nobody was disconnected or saw a hole in the world.
+- 1031 switches between workers took 5 ms on average and 67 ms at most. The longest pause for anyone was 0.75 seconds.
+- Two more rounds went the same way, the second with a worker that was killed while everyone was building. Nobody was
+  disconnected and all land was whole again. The longest pause was 1.3 seconds, and the lowest speed was 11 TPS for a
+  moment after the crash. Four times a player was put back a bit.
+- Before this was made faster, the same thing froze some players for more than 20 seconds. Moving 99 players at once is the
+  hardest part of cutting land, not the cutting.
+
 **Good to know**
 
 - **A frozen worker is worse than a crashed one.** A crash is noticed right away. When a worker hangs, its players stand
@@ -124,3 +145,4 @@ took 27 ms on average and 159 ms at most. They only flew, and didn't build or fi
 | `test.sh` | Builds everything, starts, stops and crashes the parts, and runs the tests |
 | `Bot.java` | A pretend player that notices everything a real one would, and a gateway with a pretend Mojang for it |
 | `Tests.java` | All the tests. `./test.sh check` runs them all, `./test.sh check crash` only one |
+| `Crowd.java` | Up to 99 pretend players that all go to one place: `./test.sh crowd`. Better with 4 workers and 12 GB of free memory: start with `WORKERS="worker-a worker-b worker-c worker-d" ./test.sh start` |

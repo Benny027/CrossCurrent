@@ -109,6 +109,9 @@ final class Player {
     // What the player's game knows, so it can be taken away again.
     private int clientSelf = -1;
     private int chatNumber;
+    private final Seen seen = new Seen();
+    /** Who said "you are here", for everything the player's game didn't answer yet. It answers in the same order. */
+    private final ArrayDeque<Backend> teleports = new ArrayDeque<>();
     private final Set<Integer> entities = new HashSet<>();
     private final Set<UUID> bossBars = new HashSet<>();
     private final Set<String> objectives = new HashSet<>();
@@ -302,6 +305,9 @@ final class Player {
                         next.net.close();
                     }
                 }
+                // Workers count on their own. If the old one asked, the new one would think it's an answer to something else.
+                Backend asked = teleports.poll();
+                if (asked != null && asked != now) return;
             }
             // "My tick is over." Without these, the next worker would think that the player moves too often.
             case 13 -> {
@@ -494,9 +500,12 @@ final class Player {
             if (id == 50) {
                 login(from, p);
                 clientSelf = from.self;
+                seen.viewDistance(from.viewDistance);
                 p[p.length - 2] = 1; // "Accounts are checked here." The worker doesn't know that, because the gateway does it.
             }
+            if (id == 73) teleports.add(from);
             p = translate(from, id, p);
+            seen.sent(id, p);
         }
         client.queue(p);
     }
@@ -698,7 +707,7 @@ final class Player {
                 if (id == 0) from.inBundle = !from.inBundle;
                 if (id == 46) {
                     from.chunks++;
-                    client.compressEarly(p); // Otherwise the switch would have to wait for all of it.
+                    if (!seen.has(p)) client.compressEarly(p); // Otherwise the switch would have to wait for all of it.
                 }
                 from.waiting.add(p);
             }
@@ -726,6 +735,7 @@ final class Player {
     /** The worker runs the player from here on. Everything it sent so far goes to the player in one step. */
     private void takeOver(Backend to) throws IOException {
         long start = System.nanoTime();
+        int same = 0;
         Backend old = now;
         Backend last = old == null ? gone : old;
         now = to;
@@ -748,7 +758,15 @@ final class Player {
             bossBars.clear();
             objectives.clear();
             teams.clear();
-            for (byte[] p : to.waiting) toClient(to, p);
+            seen.viewDistance(to.viewDistance);
+            for (byte[] p : to.waiting) {
+                if (Net.id(p) == 46 && seen.has(p)) {
+                    client.forgetEarly(p);
+                    same++;
+                } else {
+                    toClient(to, p);
+                }
+            }
             client.flush();
         } catch (IOException e) {
             client.close();
@@ -761,15 +779,17 @@ final class Player {
         to.net.flush();
         missed.clear();
         if (old != null) old.net.close();
-        boolean same = last.registries.isEmpty() || last.registries.equals(to.registries);
-        System.out.printf("%s: %s -> %s at %.1f, %.1f, joined in %d ms, switched in %.1f ms, %d chunks%s%n", name, last.name(), to.name(),
-                x, z, now() - to.joinedAt, (System.nanoTime() - start) / 1e6, to.chunks,
-                same ? "" : ", but the workers have DIFFERENT settings");
+        boolean alike = last.registries.isEmpty() || last.registries.equals(to.registries);
+        System.out.printf("%s: %s -> %s at %.1f, %.1f, joined in %d ms, switched in %.1f ms, %d chunks, %d of them new%s%n", name, last.name(), to.name(),
+                x, z, now() - to.joinedAt, (System.nanoTime() - start) / 1e6, to.chunks, to.chunks - same,
+                alike ? "" : ", but the workers have DIFFERENT settings");
         to.waiting.clear();
+        seen.nothingWaits();
     }
 
     private void forgetNext() {
         for (byte[] p : next.waiting) client.forgetEarly(p);
+        seen.nothingWaits();
         next = null;
         moving = false;
     }

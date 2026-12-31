@@ -7,7 +7,6 @@ import com.mojang.authlib.properties.Property;
 import com.mojang.authlib.properties.PropertyMap;
 import dev.crosscurrent.core.ChunkPos;
 import dev.crosscurrent.core.Dimension;
-import dev.crosscurrent.core.Region;
 import dev.crosscurrent.protocol.Link;
 import dev.crosscurrent.protocol.Message;
 import java.io.ByteArrayInputStream;
@@ -25,6 +24,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Predicate;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.gson.GsonComponentSerializer;
 import net.minecraft.SharedConstants;
@@ -63,6 +63,11 @@ final class People {
     /** How far past the border a player gets before moving, so walking along it doesn't switch all the time. */
     private static final int PAST = 3;
     private static final int MOVE_TICKS = 20 * 15;
+    /**
+     * When land moves, everyone on it has to go to another worker. All at once, each of them would have to wait for all the
+     * others. The ones who go later can go on playing here meanwhile.
+     */
+    private static final int MOST_MOVES = Integer.getInteger("crosscurrent.moves", 8);
 
     /** Someone who comes over from another worker, or from one that crashed. */
     private record Arrival(CompoundTag tag, boolean last, Message.Spot spot, long tick) {}
@@ -235,6 +240,8 @@ final class People {
         String to = land.ownerOf(at);
         Link peer = to == null ? null : worker.peer(to);
         if (peer == null) return; // Nobody runs that land, so the player stays with us, and can only look.
+        // Counted for each worker, so one that doesn't answer only holds up those who go there.
+        if (moving.values().stream().filter(m -> to.equals(m.to())).count() >= MOST_MOVES) return;
         moving.put(p.getUUID(), new Move(to, tick));
         CompoundTag tag = write(p);
         // These would exist twice until the move is done.
@@ -350,15 +357,15 @@ final class People {
     }
 
     /** Something that's open can't stay open when its land stops running here. */
-    void closeContainers(Region region) {
-        for (ServerPlayer p : here()) if (p.containerMenu != p.inventoryMenu) closeIfElsewhere(p, region);
+    void closeContainers(Predicate<ChunkPos> ending) {
+        for (ServerPlayer p : here()) if (p.containerMenu != p.inventoryMenu) closeIfElsewhere(p, ending);
     }
 
-    private void closeIfElsewhere(ServerPlayer p, Region ending) {
+    private void closeIfElsewhere(ServerPlayer p, Predicate<ChunkPos> ending) {
         Location at = p.getBukkitEntity().getOpenInventory().getTopInventory().getLocation();
         if (at == null) return;
         ChunkPos chunk = new ChunkPos(Dimension.OVERWORLD, at.getBlockX() >> 4, at.getBlockZ() >> 4);
-        if (ending != null ? ending.contains(chunk) : !land.runs(net.minecraft.world.level.ChunkPos.pack(chunk.x(), chunk.z()))) p.closeContainer();
+        if (ending != null ? ending.test(chunk) : !land.runs(net.minecraft.world.level.ChunkPos.pack(chunk.x(), chunk.z()))) p.closeContainer();
     }
 
     // ---- Chat and the player list ----

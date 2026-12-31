@@ -187,7 +187,11 @@ final class Hooks {
         @Override
         public void forEach(Consumer<Entity> action) {
             super.forEach(entity -> {
-                if (land.mayTick(entity)) action.accept(entity);
+                if (!land.mayTick(entity)) return;
+                long key = entity.chunkPosition().pack();
+                long start = System.nanoTime();
+                action.accept(entity);
+                land.took(key, System.nanoTime() - start);
             });
         }
     }
@@ -216,7 +220,10 @@ final class Hooks {
         @Override
         public void tick() {
             BlockPos pos = real.getPos();
-            if (land.runs(pos)) real.tick();
+            if (!land.runs(pos)) return;
+            long start = System.nanoTime();
+            real.tick();
+            land.took(Land.key(pos), System.nanoTime() - start);
         }
 
         @Override

@@ -28,6 +28,10 @@ It works, on one computer or in a home network. [`crosscurrent.jar`](../../progr
 
 - **Land that runs here** is loaded from the journal and saved to it. Blocks are saved about every second, mobs every
   5 seconds. Paper's own saving is off.
+- **When a region is cut**, the part that stays goes on without a break, and nothing in it is loaded again. Players in the
+  other part switch to their new worker like at any border, 8 at a time.
+- **It measures what land costs:** mobs and machines in each chunk directly. The rest of a tick is shared out by where the
+  players are.
 - **Land on other workers** is shown the way it really is, a moment later. When something here changes it, like
   water that flows over the border or a player who builds there, the owner is asked. It does it or says no.
 - **Players are loaded before they join**, on a thread of their own, so the server never waits for the storage. They're
@@ -50,7 +54,6 @@ It works, on one computer or in a home network. [`crosscurrent.jar`](../../progr
 ## Not done yet
 
 - The nether, the end, and making new land. Only chunks that are in the storage already can be seen.
-- Splitting a region, which `core` can already do.
 - Minecraft versions other than 26.3.
 
 ## Build

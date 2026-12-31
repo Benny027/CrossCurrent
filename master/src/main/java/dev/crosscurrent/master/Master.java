@@ -23,6 +23,7 @@ import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.List;
@@ -49,7 +50,7 @@ public final class Master implements Closeable {
     private static final double GB = 1 << 30;
     private static final DateTimeFormatter CLOCK = DateTimeFormatter.ofPattern("HH:mm:ss");
     private static final List<String> COMMANDS = List.of("/help", "/workers list", "/workers drain <worker>", "/workers resume <worker>",
-            "/region info <region>", "/region move <region> <worker>", "/machine shutdown <machine>");
+            "/region list", "/region info <region>", "/region move <region> <worker>", "/region split <region> <worker>", "/region join <region>", "/machine shutdown <machine>");
 
     /** One program somewhere, for the GUI. */
     private static final class Machine {
@@ -324,18 +325,30 @@ public final class Master implements Closeable {
             case "/workers drain 3" -> cluster.drain(words[2], false, now());
             case "/workers resume 3" -> cluster.resume(words[2]);
             case "/machine shutdown 3" -> cluster.drain(words[2], true, now());
+            case "/region split 4" -> cluster.split(words[2], words[3], now());
+            case "/region join 3" -> cluster.join(words[2]);
+            case "/region list 2" -> {
+                List<Lease> all = new ArrayList<>(cluster.leases());
+                all.sort(Comparator.comparingDouble(l -> -cluster.cost(l)));
+                for (Lease l : all) log("  " + describe(l), false);
+                yield null;
+            }
             case "/region move 4" -> cluster.move(words[2], words[3], now());
             case "/region info 3" -> {
                 Lease l = cluster.lease(words[2]).orElse(null);
                 if (l == null) yield "There's no region " + words[2];
-                Region r = l.region();
-                log(String.format(Locale.ROOT, "  %s: blocks %d, %d to %d, %d, %d players, %s, v%d", words[2], r.minX() * 16, r.minZ() * 16,
-                        r.maxX() * 16 + 15, r.maxZ() * 16 + 15, cluster.players(l), cluster.isExpired(l) ? "nobody" : l.worker(), l.version()), false);
+                log("  " + describe(l), false);
                 yield null;
             }
             default -> "Unknown or incomplete command. Type /help for the list";
         };
         if (problem != null) log(problem, true);
+    }
+
+    private String describe(Lease l) {
+        Region r = l.region();
+        return String.format(Locale.ROOT, "%s: blocks %d, %d to %d, %d, %d players, %.1f ms, %s, v%d", Cluster.name(r), r.minX() * 16, r.minZ() * 16,
+                r.maxX() * 16 + 15, r.maxZ() * 16 + 15, cluster.players(l), cluster.cost(l), cluster.isExpired(l) ? "nobody" : l.worker(), l.version());
     }
 
     @Override

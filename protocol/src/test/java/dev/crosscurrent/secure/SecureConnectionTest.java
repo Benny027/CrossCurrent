@@ -157,6 +157,64 @@ class SecureConnectionTest {
         assertTrue(p.to.isHere());
     }
 
+    /** The network cuts and joins what's sent wherever it wants. */
+    @Test
+    void itDoesntMatterWhereTheNetworkCuts() throws Exception {
+        try (ServerSocket server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress()); ServerSocket middle = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            Thread.ofVirtual().start(() -> {
+                try {
+                    Socket a = middle.accept(), b = new Socket(InetAddress.getLoopbackAddress(), server.getLocalPort());
+                    b.setTcpNoDelay(true);
+                    Thread.ofVirtual().start(() -> { try { b.getInputStream().transferTo(a.getOutputStream()); } catch (IOException e) { /* It's over. */ } });
+                    Random cuts = new Random(2);
+                    while (true) {
+                        byte[] part = new byte[cuts.nextInt(4) == 0 ? 1 + cuts.nextInt(100_000) : 1 + cuts.nextInt(40)];
+                        int count = a.getInputStream().read(part);
+                        if (count < 0) break;
+                        b.getOutputStream().write(part, 0, count);
+                    }
+                    b.close();
+                } catch (IOException e) {
+                    // The test notices.
+                }
+            });
+            CompletableFuture<SecureConnection> accepted = CompletableFuture.supplyAsync(() -> {
+                try { return SecureConnection.accept(server.accept(), key, SecureConnection.PLAYERS); } catch (IOException e) { throw new java.util.concurrent.CompletionException(e); }
+            });
+            SecureConnection from = SecureConnection.connect(new Address("127.0.0.1", middle.getLocalPort()), key, SecureConnection.PLAYERS);
+            byte[] data = new byte[2_000_000];
+            new Random(1).nextBytes(data);
+            Thread.ofVirtual().start(() -> {
+                Random sizes = new Random(3);
+                try {
+                    for (int at = 0; at < data.length; ) {
+                        int size = Math.min(data.length - at, sizes.nextInt(50) == 0 ? Sealer.BIGGEST : 1 + sizes.nextInt(300));
+                        from.out().write(data, at, size);
+                        at += size;
+                    }
+                    from.close();
+                } catch (IOException e) {
+                    // The test notices.
+                }
+            });
+            assertArrayEquals(data, accepted.get(5, TimeUnit.SECONDS).in().readNBytes(data.length + 1));
+        }
+    }
+
+    /** The gateway sends things on together if more has already arrived. */
+    @Test
+    void itKnowsThatMoreHasArrived() throws Exception {
+        Pair p = connect(key, key);
+        for (int i = 1; i <= 3; i++) p.from.out().write(new byte[i]);
+        Thread.sleep(200);
+        assertEquals(0, p.to.in().available());
+        assertEquals(1, p.to.in().read(new byte[10]));
+        assertEquals(true, p.to.in().available() > 0);
+        assertEquals(2, p.to.in().read(new byte[10]));
+        assertEquals(3, p.to.in().read(new byte[10]));
+        assertEquals(0, p.to.in().available());
+    }
+
     @Test
     void aWrongKeyIsRefusedOnBothSides() {
         assertTrue(assertThrows(IOException.class, () -> connect(key, ClusterKey.random())).getMessage().contains("the same cluster.key"));

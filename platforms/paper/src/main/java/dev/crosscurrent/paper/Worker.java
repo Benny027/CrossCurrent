@@ -216,7 +216,7 @@ final class Worker implements Link.Handler {
 
     void tickStart() {
         runTasks();
-        if (held != null && clock.isKnown()) land.update(held.running(clock.now(here())));
+        if (held != null && clock.isKnown()) land.update(held.running(clock.now(here())), held::follows);
         land.tickStart();
     }
 
@@ -244,7 +244,7 @@ final class Worker implements Link.Handler {
         long asked = here();
         List<Long> versions = clock.isKnown() ? held.toRenew(clock.now(asked)) : List.of();
         long bytes = store.bytes() + master.bytes() + peers.values().stream().mapToLong(Link::bytes).sum() + gateways.stream().mapToLong(Link::bytes).sum();
-        Message.Stats stats = Vitals.of(Math.min(20, Bukkit.getTPS()[0]), Bukkit.getAverageTickTime(), bytes, people.online(), land.busy(mobs.byChunk()));
+        Message.Stats stats = Vitals.of(Math.min(20, Bukkit.getTPS()[0]), Bukkit.getAverageTickTime(), bytes, people.online(), land.busy(mobs.byChunk(), Bukkit.getAverageTickTime()));
         master.ask(new Message.Renew(versions, stats)).thenAccept(answer -> {
             long answered = here(); // Before it waits for its turn.
             main(() -> renewed((Message.Renewed) answer, asked, answered));

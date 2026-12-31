@@ -23,6 +23,10 @@ class ClusterTest {
     private final Map<String, Fake> workers = new TreeMap<>();
     private final List<String> triggers = new ArrayList<>();
     private Message.RoutingMap map;
+    /** Players and what each of them costs, in milliseconds for each tick. */
+    private final Map<ChunkPos, Double> crowd = new HashMap<>();
+    private int saves;
+    private final List<String> said = new ArrayList<>();
 
     private record Later(long at, Runnable what) {}
 
@@ -76,16 +80,47 @@ class ClusterTest {
                 long asked = now;
                 List<Long> versions = held.toRenew(now);
                 int run = masterRun;
+                Message.Stats stats = stats(held.running(now));
                 out.send(() -> {
-                    Set<Long> ok = master.renew(name, versions, stats(), now);
+                    Set<Long> ok = master.renew(name, versions, stats, now);
                     if (run == masterRun) in.send(() -> held.renewed(ok, asked));
                 });
             }
         }
     }
 
-    private static Message.Stats stats() {
-        return new Message.Stats(20, 5, 0, 0, 0, 0, 0, 0, 0, List.of(), List.of());
+    private Message.Stats stats(List<Lease> leases) {
+        double load = 2;
+        List<Message.Busy> regions = new ArrayList<>();
+        for (Lease l : leases) {
+            Region r = l.region();
+            int[] x = new int[(int) r.sizeX()], z = new int[(int) r.sizeZ()];
+            for (var c : crowd.entrySet()) {
+                if (!r.contains(c.getKey())) continue;
+                double cost = c.getValue() * (0.85 + random.nextDouble() * 0.3); // It's never quite the same.
+                load += cost;
+                x[c.getKey().x() - r.minX()] += (int) (cost * 1000);
+                z[c.getKey().z() - r.minZ()] += (int) (cost * 1000);
+            }
+            regions.add(new Message.Busy(l.version(), 0, 0, 0, x, z));
+        }
+        return new Message.Stats(20, load, 0, 0, 0, 0, 0, 0, 0, List.of(), regions);
+    }
+
+    private double load(String worker) {
+        List<Lease> has = workers.get(worker).held.running(now);
+        return crowd.entrySet().stream().filter(c -> has.stream().anyMatch(l -> l.region().contains(c.getKey()))).mapToDouble(Map.Entry::getValue).sum();
+    }
+
+    /** Players spread around a place. */
+    private void gather(int x, int z, int around, int players, double cost) {
+        for (int i = 0; i < players; i++) {
+            crowd.merge(new ChunkPos(Dimension.OVERWORLD, Math.clamp(x + (int) (random.nextGaussian() * around), -24, 23), Math.clamp(z + (int) (random.nextGaussian() * around), -16, 15)), cost, Double::sum);
+        }
+    }
+
+    private long land() {
+        return workers.values().stream().filter(f -> f.alive).flatMap(f -> f.held.running(now).stream()).mapToLong(l -> l.region().chunks()).sum();
     }
 
     private void startMaster() {
@@ -106,8 +141,8 @@ class ClusterTest {
                 });
             }
             @Override public void map(Message.RoutingMap m) { map = m; }
-            @Override public void save(State s) { assertTrue(s.next() >= saved.next()); saved = s; }
-            @Override public void log(String text, boolean warning) {}
+            @Override public void save(State s) { assertTrue(s.next() >= saved.next()); saved = s; saves++; }
+            @Override public void log(String text, boolean warning) { said.add(text); }
             @Override public void triggered(String worker, String reason) { triggers.add(worker); }
         }, now);
     }
@@ -129,13 +164,12 @@ class ClusterTest {
 
     /** The one thing that may never happen: two workers running the same land. */
     private void check() {
-        Map<ChunkPos, String> owner = new HashMap<>();
+        List<Lease> all = new ArrayList<>();
         for (Fake f : workers.values()) {
             if (!f.alive || now < f.frozenUntil) continue; // Not running anything.
             for (Lease l : f.held.running(now)) {
-                ChunkPos corner = new ChunkPos(l.region().dimension(), l.region().minX(), l.region().minZ());
-                String other = owner.put(corner, f.name);
-                if (other != null) fail(corner + " is run by " + other + " and " + f.name);
+                for (Lease o : all) if (o.region().overlaps(l.region())) fail(o + " and " + l + " both run");
+                all.add(l);
             }
         }
     }
@@ -247,6 +281,115 @@ class ClusterTest {
         assertNotNull(master.move("overworld.9.9", "worker-a", now));
     }
 
+    @Test
+    void aCrowdIsSharedAndLaterEverythingIsWholeAgain() {
+        startMaster();
+        for (String w : List.of("worker-a", "worker-b", "worker-c", "worker-d")) join(w);
+        run(15_000);
+        gather(-18, -8, 3, 100, 0.8); // 80 ms in one region
+        run(120_000);
+        for (String w : workers.keySet()) assertTrue(load(w) < 36, w + " still needs " + load(w) + ", " + said);
+        assertEquals(48 * 32, land());
+        assertTrue(map.leases().size() > 8);
+        int before = saves;
+        run(300_000);
+        assertEquals(before, saves, "It found a good way and stays like that: " + said);
+        crowd.clear();
+        said.clear();
+        run(180_000);
+        assertTrue(said.stream().filter(t -> !t.contains(" runs ")).count() <= 5, "It gets there without detours: " + said);
+        assertEquals(REGIONS.stream().sorted(Comparator.comparing(Region::toString)).toList(),
+                map.leases().stream().map(Lease::region).sorted(Comparator.comparing(Region::toString)).toList());
+        for (String w : workers.keySet()) assertEquals(2, runs(w), w);
+        assertTrue(triggers.isEmpty());
+    }
+
+    /** A new master knows who has what, but not how busy it is. That may not look like quiet land. */
+    @Test
+    void aRestartDoesntPutACrowdTogether() {
+        startMaster();
+        for (String w : List.of("worker-a", "worker-b", "worker-c", "worker-d")) join(w);
+        run(15_000);
+        gather(-18, -8, 3, 100, 0.8);
+        run(120_000);
+        List<Lease> before = map.leases();
+        assertTrue(before.size() > 8);
+        said.clear();
+        startMaster();
+        run(60_000);
+        assertEquals(before.stream().map(Lease::region).collect(java.util.stream.Collectors.toSet()),
+                map.leases().stream().map(Lease::region).collect(java.util.stream.Collectors.toSet()), "It's all still like before: " + said);
+    }
+
+    @Test
+    void busyRegionsMoveInOnePieceIfThatsEnough() {
+        startMaster();
+        join("worker-a");
+        join("worker-b");
+        run(10_000);
+        // Both on the same worker, 20 ms each.
+        List<Lease> mine = workers.get("worker-a").held.running(now);
+        for (Lease l : mine.subList(0, 2)) crowd.put(new ChunkPos(Dimension.OVERWORLD, l.region().minX() + 5, l.region().minZ() + 5), 20.0);
+        run(60_000);
+        assertEquals(20, load("worker-a"));
+        assertEquals(20, load("worker-b"));
+        assertEquals(8, map.leases().size(), "Nothing had to be cut");
+    }
+
+    @Test
+    void whatCantBeSharedStaysWhereItIs() {
+        startMaster();
+        join("worker-a");
+        join("worker-b");
+        run(10_000);
+        crowd.put(new ChunkPos(Dimension.OVERWORLD, -10, -10), 70.0); // All in one chunk
+        run(60_000);
+        int before = saves;
+        run(300_000);
+        assertEquals(before, saves, "Moving it around wouldn't help: " + said);
+        assertEquals(48 * 32, land());
+    }
+
+    /** A player's cost that goes up and down around the limits may not make land go back and forth. */
+    @Test
+    void itDoesntGoBackAndForth() {
+        startMaster();
+        for (String w : List.of("worker-a", "worker-b", "worker-c")) join(w);
+        run(15_000);
+        said.clear();
+        for (int minute = 0; minute < 60; minute++) {
+            crowd.clear();
+            gather(-12, 0, 5, 40, 0.65 + random.nextDouble() * 0.3); // 26 to 38 ms
+            run(60_000);
+        }
+        long changes = said.stream().filter(t -> t.startsWith("Moved") || t.startsWith("Cut") || t.startsWith("Put")).count();
+        assertTrue(changes <= 40, changes + " changes in an hour: " + said);
+    }
+
+    @Test
+    void cuttingAndJoiningByHand() {
+        startMaster();
+        join("worker-a");
+        join("worker-b");
+        run(10_000);
+        String region = Cluster.name(workers.get("worker-a").held.running(now).getFirst().region());
+        Lease old = master.lease(region).orElseThrow();
+        assertNull(master.split(region, "worker-b", now));
+        run(1_900);
+        assertEquals(9, map.leases().size());
+        // The half that stays goes on without a break, and doesn't have to be loaded again.
+        Lease stays = workers.get("worker-a").held.running(now).stream().filter(l -> old.region().contains(l.region())).findFirst().orElseThrow();
+        assertEquals(Set.of(old.version()), workers.get("worker-a").held.follows(stays.version()));
+        assertEquals(old.region().chunks() / 2, stays.region().chunks());
+        run(3_000);
+        assertNull(master.join(region));
+        run(15_000);
+        assertEquals(8, map.leases().size());
+        assertNotNull(master.join(region));
+        assertNotNull(master.split("overworld.9.9", "worker-a", now));
+        assertEquals(48 * 32, land());
+    }
+
     /** Hours of crashes, freezes, restarts of workers and of the master. Each number is another story. */
     @ParameterizedTest
     @ValueSource(longs = {5, 7, 12, 40, 44, 87, 94})
@@ -258,7 +401,7 @@ class ClusterTest {
         for (int i = 0; i < 600; i++) {
             List<Fake> all = List.copyOf(workers.values());
             Fake f = all.get(random.nextInt(all.size()));
-            switch (random.nextInt(6)) {
+            switch (random.nextInt(9)) {
                 case 0 -> { if (f.alive) { f.alive = false; master.left(f.name); crashes++; } }
                 case 1, 2 -> { if (!f.alive) join(f.name); }
                 case 3 -> f.frozenUntil = now + random.nextInt(25_000);
@@ -266,14 +409,25 @@ class ClusterTest {
                     startMaster();
                     for (Fake o : workers.values()) if (o.alive) master.joined(new Message.Hello(0, "worker", o.name, "127.0.0.1", 1, 2), now);
                 }
+                case 5 -> {
+                    crowd.clear();
+                    gather(random.nextInt(48) - 24, random.nextInt(32) - 16, 1 + random.nextInt(8), 100, random.nextDouble() * 1.5);
+                }
+                case 6 -> {
+                    Lease l = map.leases().isEmpty() ? null : map.leases().get(random.nextInt(map.leases().size()));
+                    if (l != null) master.split(Cluster.name(l.region()), f.name, now);
+                }
+                case 7 -> master.resume(f.name);
                 default -> master.drain(f.name, false, now);
             }
             run(random.nextInt(20_000));
         }
         assertTrue(crashes > 30);
         for (Fake f : List.copyOf(workers.values())) { if (!f.alive) join(f.name); else f.frozenUntil = 0; master.resume(f.name); }
-        run(60_000);
-        assertEquals(8, owned());
+        crowd.clear();
+        run(300_000);
+        assertEquals(48 * 32, land());
+        assertEquals(8, owned(), "Everything is whole again");
         for (String w : workers.keySet()) assertTrue(runs(w) >= 2, w + " has " + runs(w));
     }
 }

@@ -185,10 +185,12 @@ final class Mobs {
         level.tryAddFreshEntityWithPassengers(e, CreatureSpawnEvent.SpawnReason.DEFAULT);
     }
 
-    /** After a chunk was saved for the last time here. */
-    void unload(LandChunk c) {
-        for (Entity e : byChunk().getOrDefault(c.key, List.of())) {
-            if (!e.getRootVehicle().hasExactlyOnePlayerPassenger()) takeOut(e);
+    /** After these chunks were saved for the last time here. */
+    void unload(List<LandChunk> gone) {
+        if (gone.isEmpty()) return;
+        Map<Long, List<Entity>> all = byChunk();
+        for (LandChunk c : gone) {
+            for (Entity e : all.getOrDefault(c.key, List.of())) if (!e.getRootVehicle().hasExactlyOnePlayerPassenger()) takeOut(e);
         }
     }
 

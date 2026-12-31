@@ -38,6 +38,9 @@ final class Tests {
         tests.put("hands", Tests::hands);
         tests.put("gui", Tests::gui);
         tests.put("moves", Tests::moves);
+        tests.put("cuts", Tests::cuts);
+        tests.put("cutcrash", Tests::cutcrash);
+        tests.put("cutrestart", Tests::cutrestart);
         tests.put("crash", Tests::crash);
         tests.put("loss", Tests::loss);
         tests.put("freeze", Tests::freeze);
@@ -669,6 +672,151 @@ final class Tests {
             smooth(ann);
         }
         soon("it's balanced again", 20000, () -> regions(west) == 4 && regions(east) == 4);
+    }
+
+    /** The corner of the half that goes away, in blocks. The master says where it cut. */
+    private static int[] cut(String region, String to) throws Exception {
+        int from = log.size();
+        type("/region split " + region + " " + to);
+        soon(region + " is cut in two", 6000, () -> logged(from, "Cut " + region + " in two"));
+        String line = List.copyOf(log).subList(from, log.size()).stream().filter(l -> l.contains("Cut " + region + " in two")).findFirst().orElseThrow();
+        String[] name = line.replaceAll(".*in two: (\\S+) .*", "$1").split("\\.");
+        soon(to + " runs its half", 6000, () -> logged(from, to + " runs overworld." + name[1] + "." + name[2]));
+        return new int[] {Integer.parseInt(name[1]) * 16, Integer.parseInt(name[2]) * 16};
+    }
+
+    /** Someone who builds a wall, and remembers what was refused. */
+    private static int build(Bot bot, int x, int z, int first, int count) throws Exception {
+        int refused = 0;
+        for (int i = first; i < first + count; i++) {
+            int number = bot.use(x + i % 5, 126 + i / 25, z + i / 5 % 5);
+            for (int j = 0; j < 100 && bot.acknowledged < number; j++) Thread.sleep(10);
+            Thread.sleep(50);
+            if (bot.block(x + i % 5, 126 + i / 25, z + i / 5 % 5) != Bot.STONE) refused++;
+        }
+        return refused;
+    }
+
+    private static int count(String worker, int x, int z, int blocks) throws Exception {
+        int there = 0;
+        for (int i = 0; i < blocks; i++) if (isBlock(worker, x + i % 5, 126 + i / 25, z + i / 5 % 5, "stone")) there++;
+        return there;
+    }
+
+    /** A region is cut while people are building in it, also with a crash in the middle, and put together again. */
+    private static void cuts() throws Exception {
+        String west = west(), east = east();
+        try (Bot ann = new Bot("Ann"); Bot bob = new Bot("Bob")) {
+            // At opposite corners of the same region, so wherever it's cut, they're not in the same half.
+            ann.fly(ann.x, 130, ann.z); ann.fly(20, 130, 20);
+            bob.fly(bob.x, 130, bob.z); bob.fly(170, 130, 20); bob.fly(170, 130, 230);
+            soon("both are on " + east, 5000, () -> workerOf("Ann").equals(east) && workerOf("Bob").equals(east));
+            for (Bot b : List.of(ann, bob)) { b.take(36, 1, 64); b.take(37, 1, 64); b.take(38, 1, 64); b.hold(0); }
+            Thread.sleep(500);
+            java.util.concurrent.CompletableFuture<int[]> building = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+                try { return new int[] {build(ann, 18, 18, 0, 100), 0}; } catch (Exception e) { throw new IllegalStateException(e); }
+            });
+            java.util.concurrent.CompletableFuture<int[]> building2 = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+                try { return new int[] {build(bob, 168, 228, 0, 100), 0}; } catch (Exception e) { throw new IllegalStateException(e); }
+            });
+            Thread.sleep(1000);
+            int[] corner = cut("overworld.0.0", west);
+            int stays = building.get()[0], goes = building2.get()[0];
+            soon("Bob is on " + west + " now, and Ann still on " + east, 5000, () -> workerOf("Bob").equals(west) && workerOf("Ann").equals(east));
+            check("cut at " + corner[0] + ", " + corner[1] + ": in the half that stayed " + stays + " of 100 blocks were refused, in the other one " + goes, stays == 0 && goes < 60);
+            check("nothing was lost", count(east, 18, 18, 100) == 100 - stays && count(west, 168, 228, 100) == 100 - goes);
+
+            int from = log.size();
+            type("/region join overworld.0.0");
+            soon("it's in one piece again", 15000, () -> logged(from, "Put overworld.0.0 together again"));
+            soon("on one worker", 5000, () -> regions(west) + regions(east) == 8 && workerOf("Ann").equals(workerOf("Bob")));
+            String now = workerOf("Ann");
+            check("still nothing lost", count(now, 18, 18, 100) == 100 - stays && count(now, 168, 228, 100) == 100 - goes);
+            run(now, "fill 18 126 18 22 129 22 minecraft:air"); run(now, "fill 168 126 228 172 129 232 minecraft:air");
+            Thread.sleep(500);
+            smooth(ann); smooth(bob);
+        }
+        soon("it's balanced again", 60000, () -> regions(west) == 4 && regions(east) == 4);
+    }
+
+    /** Both sides of a cut crash in the middle of it, one after the other. */
+    private static void cutcrash() throws Exception {
+        String west = west(), east = east();
+        for (int round = 0; round < 4; round++) {
+            String has = owner("0.0"), gets = has.equals(west) ? east : west;
+            try (Bot ann = new Bot("Ann")) {
+                ann.fly(ann.x, 130, ann.z); ann.fly(20, 130, 20);
+                soon("Ann is on " + has, 5000, () -> workerOf("Ann").equals(has));
+                ann.take(36, 1, 64); ann.hold(0);
+                Thread.sleep(300);
+                int refused = build(ann, 18, 18, 0, 25);
+                Thread.sleep(2500); // So these are saved for sure.
+                String victim = round % 2 == 0 ? has : gets, other = victim.equals(has) ? gets : has;
+                type("/region split overworld.0.0 " + gets);
+                Thread.sleep(700 + round * 300L); // Before, at and after the moment when it's cut.
+                part("kill", victim);
+                int from = log.size();
+                soon("Ann goes on at " + other, 25000, () -> workerOf("Ann").equals(other));
+                soon("someone runs all of the land", 25000, () -> regions(victim) == 0 && logged(from, "lost it"));
+                Thread.sleep(3000);
+                int there = count(other, 18, 18, 25);
+                check("a crash of " + (victim.equals(has) ? "the old owner" : "the new owner") + ", " + (700 + round * 300) + " ms after the command: " + there + " of 25 blocks are still there, " + refused + " were refused",
+                        refused == 0 && there == 25);
+                run(other, "fill 18 126 18 22 129 22 minecraft:air");
+                Thread.sleep(1500);
+                part("start", victim);
+            }
+            int from = log.size();
+            type("/region join overworld.0.0");
+            // If the crash came before the cut, there's nothing to put together.
+            soon("everything is whole and balanced again", 90000, () -> (logged(from, "Put overworld.0.0 together again") || logged(from, "isn't cut"))
+                    && regions(west) == 4 && regions(east) == 4);
+            Thread.sleep(2500);
+        }
+    }
+
+    /** The master or the storage crashes in the middle of a cut, while someone is building there. */
+    private static void cutrestart() throws Exception {
+        String west = west(), east = east();
+        for (int round = 0; round < 6; round++) {
+            String victim = round % 2 == 0 ? "master" : "storage";
+            long delay = 400 + round / 2 * 500; // Before anyone agreed, around the moment of the cut, and just after it.
+            String has = owner("0.0"), gets = has.equals(west) ? east : west;
+            try (Bot ann = new Bot("Ann")) {
+                ann.fly(ann.x, 130, ann.z); ann.fly(20, 130, 20);
+                soon("Ann is on " + has, 5000, () -> workerOf("Ann").equals(has));
+                for (int i = 0; i < 3; i++) ann.take(36 + i, 1, 64);
+                ann.hold(0);
+                Thread.sleep(300);
+                java.util.concurrent.CompletableFuture<Integer> building = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+                    try { return build(ann, 18, 18, 0, 64); } catch (Exception e) { throw new IllegalStateException(e); }
+                });
+                Thread.sleep(500);
+                type("/region split overworld.0.0 " + gets);
+                Thread.sleep(delay);
+                part("kill", victim);
+                Thread.sleep(1000);
+                part("start", victim);
+                if (victim.equals("master")) {
+                    cluster = null;
+                    for (int i = 0; i < 50; i++) { try { watchCluster(); break; } catch (IOException e) { Thread.sleep(100); } }
+                }
+                int refused = building.get();
+                soon("both workers are there", 20000, () -> workers().size() == 2 && regions(west) + regions(east) >= 8);
+                Thread.sleep(3000); // Everything is saved, and whatever was cut runs.
+                int more = build(ann, 18, 18, 64, 25);
+                int there = count(owner("0.0"), 18, 18, 64);
+                check("the " + victim + " crashed " + delay + " ms after the command: " + there + " of " + (64 - refused) + " blocks are there, " + refused
+                        + " were refused, and afterwards " + more + " of 25", there == 64 - refused && more == 0 && !ann.failed);
+                run(owner("0.0"), "fill 18 126 18 22 130 22 minecraft:air");
+                Thread.sleep(500);
+            }
+            int from = log.size();
+            type("/region join overworld.0.0");
+            soon("everything is whole and balanced again", 90000, () -> (logged(from, "Put overworld.0.0 together again") || logged(from, "isn't cut"))
+                    && regions(west) == 4 && regions(east) == 4);
+            Thread.sleep(2500);
+        }
     }
 
     /** kill -9 on the worker that runs the player. */

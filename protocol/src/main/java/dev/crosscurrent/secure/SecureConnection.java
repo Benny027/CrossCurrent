@@ -21,6 +21,11 @@ public final class SecureConnection implements Closeable {
     public static final String MACHINES = "machines";
     public static final String PLAYERS = "players";
     public static final String GUI = "gui";
+    /**
+     * For connections that there's one of for every player. By default each can use many megabytes of the computer's
+     * network memory. With 100 players on one Mac, that's more than there is, and then all of them stop for seconds.
+     */
+    public static final int PLAYER_BUFFER = 1 << 17;
 
     /** Trying again doesn't help. */
     public static final class Refused extends IOException {
@@ -55,6 +60,10 @@ public final class SecureConnection implements Closeable {
     public static SecureConnection connect(Address other, ClusterKey key, String use) throws IOException {
         Socket socket = new Socket();
         try {
+            if (use.equals(PLAYERS)) { // Before connecting, or the other side doesn't hear about it.
+                socket.setReceiveBufferSize(PLAYER_BUFFER);
+                socket.setSendBufferSize(PLAYER_BUFFER);
+            }
             socket.connect(new InetSocketAddress(other.inet(), other.port()), CONNECT_MILLIS);
             return new SecureConnection(socket, true, key, use);
         } catch (GeneralSecurityException e) {
@@ -114,11 +123,15 @@ public final class SecureConnection implements Closeable {
 
     /** Each message has its length in front, which is the only thing that others can see. */
     private static final class In extends InputStream {
-        private final DataInputStream from;
+        private final InputStream from;
         private final Sealer sealer;
+        /** What arrived already. Asking the network for every small message would take longer than opening it. */
+        private final byte[] arrived = new byte[2 + 0xffff];
+        private int start;
+        private int end;
         private ByteBuffer open = ByteBuffer.allocate(0);
 
-        In(DataInputStream from, Sealer sealer) {
+        In(InputStream from, Sealer sealer) {
             this.from = from;
             this.sealer = sealer;
         }
@@ -137,25 +150,42 @@ public final class SecureConnection implements Closeable {
             return count;
         }
 
+        /** What can be read without waiting, more or less. */
         @Override
         public int available() {
-            return open.remaining();
+            return open.remaining() + (hasNext() ? nextLength() : 0);
+        }
+
+        private boolean hasNext() {
+            return end - start >= 2 && end - start >= 2 + nextLength();
+        }
+
+        private int nextLength() {
+            return (arrived[start] & 255) << 8 | arrived[start + 1] & 255;
         }
 
         private boolean more() throws IOException {
             while (!open.hasRemaining()) {
-                byte[] sealed;
-                try {
-                    sealed = new byte[from.readUnsignedShort()];
-                } catch (EOFException e) {
-                    return false;
+                while (!hasNext()) {
+                    if (start > 0) {
+                        System.arraycopy(arrived, start, arrived, 0, end - start);
+                        end -= start;
+                        start = 0;
+                    }
+                    int count = from.read(arrived, end, arrived.length - end);
+                    if (count < 0) {
+                        if (end - start < 2) return false;
+                        throw new EOFException();
+                    }
+                    end += count;
                 }
-                from.readFully(sealed);
+                int length = nextLength();
                 try {
-                    open = ByteBuffer.wrap(sealer.open(sealed, 0, sealed.length));
+                    open = ByteBuffer.wrap(sealer.open(arrived, start + 2, length));
                 } catch (GeneralSecurityException e) {
                     throw new IOException("sent something that was changed on the way");
                 }
+                start += 2 + length;
             }
             return true;
         }

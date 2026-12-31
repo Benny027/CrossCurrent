@@ -23,7 +23,6 @@ import java.util.zip.DataFormatException;
 import java.util.zip.Deflater;
 import java.util.zip.Inflater;
 import javax.crypto.Cipher;
-import javax.crypto.CipherInputStream;
 import javax.crypto.CipherOutputStream;
 import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
@@ -52,6 +51,7 @@ final class Net implements Closeable {
     Net(Socket socket) throws IOException {
         this(socket, socket::setSoTimeout, socket.getInetAddress().getHostAddress(), socket.getInputStream(), socket.getOutputStream());
         socket.setTcpNoDelay(true);
+        socket.setSendBufferSize(2 * SecureConnection.PLAYER_BUFFER); // Some players are far away, so they get a bit more.
     }
 
     /** A worker. */
@@ -72,11 +72,9 @@ final class Net implements Closeable {
         sending.lock();
         try {
             SecretKeySpec key = new SecretKeySpec(secret, "AES");
-            Cipher decrypt = Cipher.getInstance("AES/CFB8/NoPadding");
-            decrypt.init(Cipher.DECRYPT_MODE, key, new IvParameterSpec(secret));
             Cipher encrypt = Cipher.getInstance("AES/CFB8/NoPadding");
             encrypt.init(Cipher.ENCRYPT_MODE, key, new IvParameterSpec(secret));
-            in = new DataInputStream(new BufferedInputStream(new CipherInputStream(in, decrypt), 1 << 16));
+            in = new DataInputStream(new BufferedInputStream(new Decrypting(in, secret), 1 << 16));
             out = new BufferedOutputStream(new CipherOutputStream(out, encrypt), 1 << 16);
         } catch (GeneralSecurityException e) {
             throw new IOException(e);

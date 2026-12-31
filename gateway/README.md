@@ -12,7 +12,8 @@ It works, on one computer or in a home network. It's part of `crosscurrent.jar`,
 | `Player` | One player: logging in, moving to another worker, and going on after a crash |
 | `Cluster` | Who's there and who runs which land, from the master. Also the player list |
 | `Account` | Asks Mojang about the account, and vouches for the player to the workers |
-| `Net`, `Json` | Minecraft's packets with encryption and compression, and a small JSON reader |
+| `Seen` | Which chunks the player's game already has, so they aren't sent again |
+| `Net`, `Decrypting`, `Json` | Minecraft's packets with encryption and compression, and a small JSON reader |
 
 ## How a player moves
 
@@ -20,6 +21,9 @@ It works, on one computer or in a home network. It's part of `crosscurrent.jar`,
 2. The gateway joins the new worker in the background. The old one still runs the player.
 3. The old worker stops the player and sends the final state. From here nothing can be lost or doubled.
 4. The new worker takes over, and the gateway switches at exactly that point: old mobs out, new chunks in.
+   Only chunks that are different from what the player already has are sent, which is about 1 in 8.
+
+When land moves with a crowd on it, a worker hands over 8 players at a time. The others go on playing meanwhile.
 
 After a crash there's no old worker, so the new one starts from what was saved last, at the spot where the gateway
 last saw the player.

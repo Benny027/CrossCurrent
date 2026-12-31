@@ -10,6 +10,7 @@ import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
 import io.netty.channel.Channel;
 import io.netty.channel.ChannelHandlerContext;
+import io.netty.channel.ChannelOption;
 import io.netty.handler.codec.ByteToMessageDecoder;
 import io.netty.handler.codec.MessageToByteEncoder;
 import java.net.InetSocketAddress;
@@ -33,6 +34,8 @@ final class SecurePlayers {
 
     /** For every new connection, before anything is read from it. */
     void protect(Channel channel) {
+        channel.config().setOption(ChannelOption.SO_SNDBUF, SecureConnection.PLAYER_BUFFER);
+        channel.config().setOption(ChannelOption.SO_RCVBUF, SecureConnection.PLAYER_BUFFER);
         Seal seal = new Seal();
         channel.pipeline().addFirst("crosscurrent-seal", seal).addFirst("crosscurrent-open", new Open(seal));
     }

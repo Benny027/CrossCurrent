@@ -3,7 +3,9 @@ package dev.crosscurrent.core;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
+import java.util.stream.Collectors;
 
 /**
  * A worker's own list of what it may run. It gives a region up a little before the master would hand
@@ -19,6 +21,8 @@ public final class HeldLeases {
         long expiresAt;
         /** The newest change that ends this lease, or null. */
         Change ending;
+        /** This worker's own leases that it goes on from, if they had all of its chunks. */
+        Set<Long> follows = Set.of();
 
         Held(Lease lease, long startAt, long expiresAt) {
             this.lease = lease;
@@ -84,11 +88,24 @@ public final class HeldLeases {
         for (Lease lease : change.starts()) {
             if (!lease.worker().equals(worker)) continue;
             // Chunks this worker already runs can go on right away. Others wait until their old owner has surely stopped.
-            boolean alreadyMine = change.stops().stream()
-                    .anyMatch(old -> old.worker().equals(worker) && old.region().contains(lease.region()));
+            List<Lease> mine = change.stops().stream().filter(old -> old.worker().equals(worker) && old.region().overlaps(lease.region())).toList();
+            List<Region> others = List.of(lease.region());
+            for (Lease old : mine) others = others.stream().flatMap(r -> r.without(old.region()).stream()).toList();
+            boolean alreadyMine = others.isEmpty();
             long startAt = change.executeAt() + (alreadyMine ? 0 : settings.margin());
-            held.putIfAbsent(lease.version(), new Held(lease, startAt, change.executeAt() + settings.duration()));
+            Held h = new Held(lease, startAt, change.executeAt() + settings.duration());
+            if (alreadyMine) h.follows = mine.stream().map(Lease::version).collect(Collectors.toUnmodifiableSet());
+            held.putIfAbsent(lease.version(), h);
         }
+    }
+
+    /**
+     * After a split or when regions join: the worker's own leases that had all of this one's chunks until it started.
+     * Nobody else can have run them in between, so they don't have to be loaded again. Empty for any other lease.
+     */
+    public Set<Long> follows(long version) {
+        Held h = held.get(version);
+        return h == null ? Set.of() : h.follows;
     }
 
     /** The change won't happen, so the old leases go on. */
@@ -112,6 +129,7 @@ public final class HeldLeases {
             Held h = held.get(version);
             Held moved = new Held(h.lease, h.startAt - millis, h.expiresAt - millis);
             moved.ending = h.ending;
+            moved.follows = h.follows;
             held.put(version, moved);
         }
     }

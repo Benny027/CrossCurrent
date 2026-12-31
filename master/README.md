@@ -22,6 +22,11 @@ It works, on one computer or in a home network. It's part of `crosscurrent.jar`,
 - **Is the clock for everyone.** Workers follow its time, so it doesn't matter if the clock of a computer is wrong. A
   worker whose connection is too slow to tell the time exactly gets no new land.
 - **Lets every worker in only once.** A second one with the same name on another computer is refused.
+- **Follows the players.** Workers say how many milliseconds each region takes in every tick, and where in it. A worker
+  that needs more than 30 of the 50 for 10 seconds gives something away: a whole region if that helps most, otherwise a
+  part of one. It's cut where the two workers end up about equally busy, and not through a group if that can be avoided.
+- **Puts land together again** once all pieces of a region need less than 8 ms together. Land that was just cut or moved
+  stays like that for at least 30 seconds, so it doesn't go back and forth.
 - **Moves land safely.** The new worker loads it first. If anyone isn't ready in time, nothing changes.
 - **Remembers who has what** in a file, so a restart changes nothing.
 
@@ -32,13 +37,19 @@ It works, on one computer or in a home network. It's part of `crosscurrent.jar`,
 | `/workers list` | Every worker, with its regions, players and speed |
 | `/workers drain <worker>`, `/workers resume <worker>` | Takes all land away from it, or lets it have some again |
 | `/region info <region>`, `/region move <region> <worker>` | Looks at a region, or moves it |
+| `/region list` | All regions, with their players and how many milliseconds they need |
+| `/region split <region> <worker>` | Cuts a region in two, and gives one part to a worker |
+| `/region join <region>` | Puts the parts of a region together again |
 | `/machine shutdown <machine>` | Drains a worker and turns it off. Nothing can turn it on from here yet |
 
-Regions are named after their corner, in chunks: `overworld.-12.0`.
+Regions are named after their corner, in chunks: `overworld.-12.0`. When one is cut, the part in the west or north keeps
+the name.
 
 ## Not done yet
 
-- **Reacting to load.** It only looks at how many regions each worker has. Busy regions aren't split or moved.
+- **Crowds in one small spot.** Parts are never smaller than 4 by 4 chunks, so everyone in one place stays on one worker.
+- Moving a border a little. It only cuts, moves and joins.
+- Looking at memory and network, and telling strong computers from weak ones.
 - Handing out more land than the area it was started with, and the nether and the end.
 - Certificates between machines, and a second master.
 - When it's gone for more than 10 seconds, the workers stop running their land until it's back. The design says they

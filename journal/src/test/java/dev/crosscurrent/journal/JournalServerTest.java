@@ -104,6 +104,28 @@ class JournalServerTest {
         assertEquals("before the crash", load(b));
     }
 
+    /** After a cut, the old lease is bigger than the new one. It only counts where nobody newer is. */
+    @Test
+    void aCutLeaseDoesntCountWhereANewerOneIs() throws Exception {
+        Region half = LAND.splitAtX(4).get(0);
+        assertTrue(a.askOk(new Message.OpenLease(new Lease(1, LAND, "a"), 0)).get());
+        a.close(); // It crashes before it could seal that, and comes back.
+        assertTrue(b.askOk(new Message.OpenLease(new Lease(2, half, "b"), 20_000)).get());
+        a = connect("a");
+        b.close();
+        try (Link c = connect("c")) {
+            long start = System.nanoTime();
+            assertTrue(c.askOk(new Message.OpenLease(new Lease(3, half, "c"), 20_000)).get());
+            assertTrue(System.nanoTime() - start < 5_000_000_000L, "Nobody who's still there can save this half");
+            // But the other half is still a's, so that one waits.
+            CompletableFuture<Boolean> other = c.askOk(new Message.OpenLease(new Lease(4, LAND.splitAtX(4).get(1), "c"), 20_000));
+            Thread.sleep(1500);
+            assertFalse(other.isDone());
+            assertTrue(a.askOk(new Message.Seal(1)).get());
+            assertTrue(other.get());
+        }
+    }
+
     @Test
     void onlyTheLastClaimSavesAPlayer() throws Exception {
         UUID player = new UUID(1, 2);

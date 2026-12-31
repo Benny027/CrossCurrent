@@ -61,8 +61,11 @@ public final class JournalServer implements Link.Handler, Closeable {
     private final Journal journal;
     private final Players players;
     private final Set<Link> links = ConcurrentHashMap.newKeySet();
+    /** Who may still save, and where: a lease without the parts that newer ones have taken over. */
+    private record Open(String worker, List<Region> land) {}
+
     /** The leases that were opened and not sealed since this program started. */
-    private final Map<Long, Lease> open = new ConcurrentHashMap<>();
+    private final Map<Long, Open> open = new ConcurrentHashMap<>();
     private final Map<String, Long> goneSince = new ConcurrentHashMap<>();
     /** Reading and player files. More than one, so a slow read doesn't hold up the others. */
     private final ScheduledExecutorService disk = Executors.newScheduledThreadPool(8, task -> {
@@ -162,9 +165,9 @@ public final class JournalServer implements Link.Handler, Closeable {
 
     /** False if everyone who had this region is gone, so there's nothing to wait for. */
     private boolean canStillSave(Region region) {
-        List<Lease> old = open.values().stream().filter(l -> l.region().overlaps(region)).toList();
-        return old.isEmpty() || old.stream().anyMatch(l -> links.stream().anyMatch(link -> link.other().name().equals(l.worker()))
-                || System.nanoTime() - goneSince.getOrDefault(l.worker(), 0L) < GONE_NANOS);
+        List<Open> old = open.values().stream().filter(o -> o.land.stream().anyMatch(r -> r.overlaps(region))).toList();
+        return old.isEmpty() || old.stream().anyMatch(o -> links.stream().anyMatch(link -> link.other().name().equals(o.worker))
+                || System.nanoTime() - goneSince.getOrDefault(o.worker, 0L) < GONE_NANOS);
     }
 
     /** Waits until the old owner has sealed the region, so its last saves are in. A crashed one never does. */
@@ -180,8 +183,9 @@ public final class JournalServer implements Link.Handler, Closeable {
                     return;
                 }
                 if (ok) {
-                    open.values().removeIf(l -> o.lease().region().contains(l.region()));
-                    open.put(o.lease().version(), o.lease());
+                    open.replaceAll((version, old) -> new Open(old.worker, old.land.stream().flatMap(r -> r.without(o.lease().region()).stream()).toList()));
+                    open.values().removeIf(old -> old.land.isEmpty());
+                    open.put(o.lease().version(), new Open(o.lease().worker(), List.of(o.lease().region())));
                 }
                 done.complete(new Message.Answer(ok));
             });

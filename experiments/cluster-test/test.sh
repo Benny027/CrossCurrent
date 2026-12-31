@@ -5,14 +5,16 @@
 # ./test.sh status         what's running
 # ./test.sh tell <worker> "<command>"   types a command in a worker's console
 # ./test.sh check [test]   pretend players that try everything
+# ./test.sh crowd [players] [seconds]   many pretend players in one place. With more workers it's
+#                          WORKERS="worker-a worker-b worker-c worker-d" ./test.sh start
 # ./test.sh kill <part>    makes a part crash
 # ./test.sh stop [part]    everything, or only one, the normal way
 cd "$(dirname "$0")" || exit 1
-WORKERS="worker-a worker-b"
+WORKERS=${WORKERS:-"worker-a worker-b"}
 ROOT=../..
 RUN=run/26.3
-game_port() { case $1 in worker-a) echo 25621 ;; worker-b) echo 25622 ;; worker-c) echo 25623 ;; esac; }
-cluster_port() { case $1 in worker-a) echo 25611 ;; worker-b) echo 25612 ;; worker-c) echo 25613 ;; esac; }
+game_port() { case $1 in worker-a) echo 25621 ;; worker-b) echo 25622 ;; worker-c) echo 25623 ;; worker-d) echo 25624 ;; esac; }
+cluster_port() { case $1 in worker-a) echo 25611 ;; worker-b) echo 25612 ;; worker-c) echo 25613 ;; worker-d) echo 25614 ;; esac; }
 running() { [ -f "$RUN/$1.pid" ] && ps -p "$(cat "$RUN/$1.pid")" -o command= 2>/dev/null | grep -q java; }
 failed() { # what happened
     echo "$1. The end of $RUN/${1%% *}.txt:"
@@ -100,19 +102,22 @@ start)
 gui) # It looks for the key next to itself.
     $ROOT/gradlew -p $ROOT/gui -q --console=plain jar && mkdir -p $RUN/gui && cp -p $RUN/cluster.key $RUN/gui/ \
         && replace $ROOT/gui/build/libs/crosscurrent-gui.jar $RUN/gui/crosscurrent-gui.jar && java -jar $RUN/gui/crosscurrent-gui.jar ;;
-status) for p in storage master worker-a worker-b worker-c gateway; do running $p && echo "$p runs" || echo "$p is off"; done ;;
+status) for p in storage master worker-a worker-b worker-c worker-d gateway; do running $p && echo "$p runs" || echo "$p is off"; done ;;
 tell) running "$2" && echo "$3" > "$RUN/$2.in" ;;
 check) shift
     rm -rf $RUN/bot; mkdir -p $RUN/bot
     javac -d $RUN/bot -cp $RUN/lib/crosscurrent.jar Bot.java Tests.java && java -cp $RUN/bot:$RUN/lib/crosscurrent.jar dev.crosscurrent.gateway.Tests "$@" ;;
+crowd) shift
+    rm -rf $RUN/bot; mkdir -p $RUN/bot
+    javac -d $RUN/bot -cp $RUN/lib/crosscurrent.jar Bot.java Tests.java Crowd.java && java -Xmx4G ${MOBS:+-Dmobs=$MOBS} -cp $RUN/bot:$RUN/lib/crosscurrent.jar dev.crosscurrent.gateway.Crowd "$@" ;;
 kill) running "$2" && kill -9 "$(cat "$RUN/$2.pid")" && echo "$2 crashed." ;;
 stop)
     if [ -n "$2" ]; then stop "$2"; exit; fi
     stop gateway
     # The workers save everything before they stop, so the storage goes last.
-    for w in worker-a worker-b worker-c; do stop $w & done; wait
+    for w in worker-a worker-b worker-c worker-d; do stop $w & done; wait
     rm -f $RUN/worker-?.pid
     stop master; stop storage
     ;;
-*) sed -n '2,10p' "$0" ;;
+*) sed -n '2,12p' "$0" ;;
 esac

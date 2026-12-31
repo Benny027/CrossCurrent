@@ -13,15 +13,20 @@ import java.io.DataInputStream;
 import java.io.IOException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.LongFunction;
+import java.util.function.Predicate;
+import java.util.stream.Collectors;
 import java.util.zip.CRC32C;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -53,6 +58,10 @@ final class Land {
     /** How long refreshing chunks may take in each tick. */
     private static final long WORK_NANOS = 12_000_000;
     private static final int RETRY_TICKS = 10;
+    /** What a tick takes when there's nothing to do. */
+    private static final double EMPTY_MILLIS = 1.5;
+    /** How much of a player's work a chunk is that only runs. */
+    private static final double LAND_SHARE = 1 / 300.0;
 
     /** What to do once a chunk runs here, or when it turns out that it won't. */
     private record Waiting(Runnable run, Runnable no) {}
@@ -64,6 +73,8 @@ final class Land {
     /** Leases whose region this worker opened in the storage. Read by Paper's loading threads too. */
     private volatile List<Lease> open = List.of();
     private final Map<Long, Lease> active = new HashMap<>();
+    /** Leases that already run, because they go on from older ones, but the storage doesn't know them yet. Their saves wait for that. */
+    private final Map<Long, CompletableFuture<Void>> opening = new HashMap<>();
     private final Set<Long> announced = new HashSet<>();
     private volatile Region area;
     private Message.RoutingMap map;
@@ -79,6 +90,8 @@ final class Land {
     private final ArrayDeque<Runnable> work = new ArrayDeque<>();
     /** A change from somewhere else is being put into the world, so it isn't one of ours. */
     private boolean applying;
+    /** How many ticks what's measured in the chunks is from. */
+    private int measured;
     private CompletableFuture<?> lastSave = CompletableFuture.completedFuture(null);
 
     Land(Worker worker, Store store, ServerLevel level) {
@@ -161,14 +174,67 @@ final class Land {
 
     // ---- Leases ----
 
-    /** Compares what the leases say with what's running. */
-    void update(List<Lease> running) {
-        Set<Long> versions = new HashSet<>();
-        for (Lease l : running) {
-            versions.add(l.version());
-            if (active.putIfAbsent(l.version(), l) == null) begin(l);
+    /** Compares what the leases say with what's running. Follows says which older leases a new one goes on from. */
+    void update(List<Lease> running, LongFunction<Set<Long>> follows) {
+        Set<Long> versions = running.stream().map(Lease::version).collect(Collectors.toSet());
+        List<Lease> ended = active.values().stream().filter(l -> !versions.contains(l.version())).toList();
+        List<Lease> started = running.stream().filter(l -> !active.containsKey(l.version())).toList();
+        if (ended.isEmpty() && started.isEmpty()) return;
+        // After a split, the half that stays just goes on.
+        Map<Lease, Set<Long>> goOn = new LinkedHashMap<>();
+        for (Lease l : started) {
+            Set<Long> from = follows.apply(l.version());
+            if (!from.isEmpty() && from.stream().allMatch(v -> open.stream().anyMatch(o -> o.version() == v) && !versions.contains(v))) goOn.put(l, from);
         }
-        for (Lease l : List.copyOf(active.values())) if (!versions.contains(l.version())) end(l);
+        List<Lease> now = new ArrayList<>(open.stream().filter(l -> versions.contains(l.version())).toList());
+        now.addAll(goOn.keySet());
+        open = List.copyOf(now); // In one step, because other threads read it.
+        Map<Long, CompletableFuture<?>> sealed = new HashMap<>();
+        for (Lease l : ended) {
+            sealed.put(l.version(), end(l, pos -> goOn.entrySet().stream().anyMatch(e -> e.getValue().contains(l.version()) && e.getKey().region().contains(pos))));
+        }
+        goOn.forEach((lease, from) -> goOn(lease, from, CompletableFuture.allOf(from.stream().map(sealed::get).toArray(CompletableFuture[]::new))));
+        for (Lease l : started) {
+            if (goOn.containsKey(l)) continue;
+            active.put(l.version(), l);
+            begin(l);
+        }
+    }
+
+    /** Everything that runs already goes on without a break, only under another version. */
+    private void goOn(Lease lease, Set<Long> from, CompletableFuture<Void> sealed) {
+        active.put(lease.version(), lease);
+        CompletableFuture<Void> opened = new CompletableFuture<>();
+        opening.put(lease.version(), opened);
+        sealed.whenComplete((x, error) -> openLater(lease, opened));
+        for (LandChunk c : List.copyOf(chunks.values())) {
+            if (!lease.region().contains(c.pos)) continue;
+            if (c.running && from.contains(c.version)) c.version = lease.version();
+            else own(c, lease, false);
+        }
+        announce();
+    }
+
+    private CompletableFuture<Void> opened(long version) {
+        return opening.getOrDefault(version, CompletableFuture.completedFuture(null));
+    }
+
+    private void openLater(Lease lease, CompletableFuture<Void> opened) {
+        store.askOk(new Message.OpenLease(lease, OPEN_WAIT)).whenComplete((ok, error) -> {
+            if (error == null) opened.complete(null); // If it's too old, its saves are refused, and nothing is lost by asking.
+            worker.main(() -> {
+                if (error != null) {
+                    worker.later(RETRY_TICKS, () -> openLater(lease, opened));
+                    return;
+                }
+                opening.remove(lease.version());
+                if (ok || !active.containsKey(lease.version())) return;
+                worker.log("Someone else has a newer lease for " + lease.region());
+                worker.forget(lease.version());
+                open = open.stream().filter(l -> l.version() != lease.version()).toList();
+                end(lease, pos -> false);
+            });
+        });
     }
 
     private void begin(Lease lease) {
@@ -208,25 +274,28 @@ final class Land {
         announce();
     }
 
-    private void end(Lease lease) {
+    /** Saves and stops everything of a lease, except for the chunks that stay and go on under another one. Done once it's sealed. */
+    private CompletableFuture<?> end(Lease lease, Predicate<ChunkPos> stays) {
         active.remove(lease.version());
         announced.remove(lease.version());
-        worker.people().closeContainers(lease.region());
-        open = open.stream().filter(l -> l.version() != lease.version()).toList();
+        Predicate<ChunkPos> leaves = pos -> lease.region().contains(pos) && !stays.test(pos);
+        worker.people().closeContainers(leaves);
         List<LandChunk> mine = chunks.values().stream().filter(c -> c.running && c.version == lease.version()).toList();
         List<LandChunk> unsaved = mine.stream().filter(this::dirty).toList();
         CompletableFuture<Boolean> saved = saveAll(lease.version(), unsaved, worker.mobs().byChunk(), mine);
-        saved.handle((ok, error) -> {
+        // The storage has to know a lease before it can be over.
+        CompletableFuture<Boolean> sealed = saved.thenCombine(opened(lease.version()), (ok, x) -> ok).handle((ok, error) -> {
             if (error != null || !ok) worker.log("The last save of " + lease.region() + " wasn't accepted, so someone else already runs it");
             return store.askOk(new Message.Seal(lease.version()));
-        }).whenComplete((sealed, error) -> worker.main(() -> worker.forget(lease.version())));
-        for (LandChunk c : mine) {
-            c.running = false;
-            worker.mobs().unload(c);
-        }
-        for (long key : List.copyOf(waiting.keySet())) if (lease.region().contains(pos(key))) waiting.remove(key).forEach(w -> w.no().run());
-        for (long key : List.copyOf(watchers.keySet())) if (lease.region().contains(pos(key))) unwatchAll(key);
-        for (LandChunk c : chunks.values()) if (lease.region().contains(c.pos)) view(c);
+        }).thenCompose(answer -> answer);
+        sealed.whenComplete((ok, error) -> worker.main(() -> worker.forget(lease.version())));
+        List<LandChunk> gone = mine.stream().filter(c -> leaves.test(c.pos)).toList();
+        for (LandChunk c : gone) c.running = false;
+        worker.mobs().unload(gone);
+        for (long key : List.copyOf(waiting.keySet())) if (leaves.test(pos(key))) waiting.remove(key).forEach(w -> w.no().run());
+        for (long key : List.copyOf(watchers.keySet())) if (leaves.test(pos(key))) unwatchAll(key);
+        for (LandChunk c : List.copyOf(chunks.values())) if (leaves.test(c.pos)) view(c);
+        return sealed;
     }
 
     /** The last thing before this server stops. */
@@ -235,7 +304,7 @@ final class Land {
         for (Lease l : open) {
             List<LandChunk> mine = chunks.values().stream().filter(c -> c.running && c.version == l.version()).toList();
             all.add(saveAll(l.version(), mine.stream().filter(this::dirty).toList(), worker.mobs().byChunk(), mine)
-                    .thenCompose(ok -> store.askOk(new Message.Seal(l.version()))));
+                    .thenCombine(opened(l.version()), (ok, x) -> ok).thenCompose(ok -> store.askOk(new Message.Seal(l.version()))));
         }
         open = List.of();
         for (LandChunk c : chunks.values()) c.running = false;
@@ -298,7 +367,7 @@ final class Land {
         if (c.running) {
             saveAll(c.version, dirty(c) ? List.of(c) : List.of(), worker.mobs().byChunk(), List.of(c));
             c.running = false;
-            worker.mobs().unload(c);
+            worker.mobs().unload(List.of(c));
         } else if (c.owner != null && worker.peer(c.owner) != null) {
             worker.peer(c.owner).send(new Message.Unwatch(c.pos));
         }
@@ -679,7 +748,8 @@ final class Land {
         List<LandChunk> saved = List.copyOf(both);
         CompletableFuture<List<Message.Piece>> packed = CompletableFuture.supplyAsync(() -> pieces.parallelStream().map(java.util.function.Supplier::get).toList(), worker.background());
         // Sent in the order they were made, so an older save can never replace a newer one.
-        CompletableFuture<CompletableFuture<Boolean>> sent = lastSave.handle((x, error) -> true).thenCombine(packed, (x, all) -> store.save(version, all));
+        CompletableFuture<CompletableFuture<Boolean>> sent = lastSave.handle((x, error) -> true).thenCombine(packed, (x, all) -> all)
+                .thenCombine(opened(version), (all, x) -> store.save(version, all));
         lastSave = sent;
         CompletableFuture<Boolean> done = sent.thenCompose(answer -> answer);
         CompletableFuture<Boolean> marked = done.whenComplete((ok, error) -> {
@@ -721,7 +791,14 @@ final class Land {
         }
     }
 
+    /** Measured around everything that ticks in a chunk. */
+    void took(long key, long nanos) {
+        LandChunk c = chunks.get(key);
+        if (c != null) c.nanos += nanos;
+    }
+
     void tickEnd() {
+        measured++;
         long until = System.nanoTime() + WORK_NANOS;
         while (!work.isEmpty() && System.nanoTime() < until) worker.safely(work.poll());
         flush();
@@ -737,21 +814,51 @@ final class Land {
         }
     }
 
-    List<Message.Busy> busy(Map<Long, List<Entity>> entities) {
+    /**
+     * How busy each region is, since this was last asked. Mobs and machines are measured. The rest of the tick, for
+     * example what players send and see, is shared out: mostly by where the players are, and a little by land.
+     */
+    List<Message.Busy> busy(Map<Long, List<Entity>> entities, double tickMillis) {
+        Map<Long, Integer> players = new HashMap<>();
+        for (ServerPlayer p : level.players()) players.merge(p.chunkPosition().pack(), 1, Integer::sum);
+        int ticks = Math.max(1, measured);
+        measured = 0;
+        double seen = 0;
+        double shares = 0;
+        for (LandChunk c : chunks.values()) {
+            seen += c.nanos / 1e3 / ticks;
+            if (c.running) shares += share(c, players);
+        }
+        double rest = Math.max(0, (tickMillis - EMPTY_MILLIS) * 1e3 - seen);
         List<Message.Busy> all = new ArrayList<>();
         for (Lease l : open) {
-            int players = 0;
+            Region r = l.region();
+            double[] fromWest = new double[(int) r.sizeX()];
+            double[] fromNorth = new double[(int) r.sizeZ()];
+            int here = 0;
             int mobs = 0;
             int loaded = 0;
-            for (ServerPlayer p : level.players()) if (l.region().contains(new ChunkPos(Dimension.OVERWORLD, p.chunkPosition().x(), p.chunkPosition().z()))) players++;
             for (LandChunk c : chunks.values()) {
-                if (!l.region().contains(c.pos)) continue;
+                if (!r.contains(c.pos)) continue;
                 loaded++;
+                here += players.getOrDefault(c.key, 0);
                 mobs += entities.getOrDefault(c.key, List.of()).size();
+                double cost = c.nanos / 1e3 / ticks + (c.running ? rest * share(c, players) / shares : 0);
+                fromWest[c.pos.x() - r.minX()] += cost;
+                fromNorth[c.pos.z() - r.minZ()] += cost;
             }
-            all.add(new Message.Busy(l.version(), players, mobs, loaded));
+            all.add(new Message.Busy(l.version(), here, mobs, loaded, whole(fromWest), whole(fromNorth)));
         }
+        for (LandChunk c : chunks.values()) c.nanos = 0;
         return all;
+    }
+
+    private static double share(LandChunk c, Map<Long, Integer> players) {
+        return players.getOrDefault(c.key, 0) + LAND_SHARE;
+    }
+
+    private static int[] whole(double[] numbers) {
+        return Arrays.stream(numbers).mapToInt(n -> (int) Math.round(n)).toArray();
     }
 
     static ChunkPos pos(long key) {
