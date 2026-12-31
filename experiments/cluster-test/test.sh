@@ -4,7 +4,8 @@
 # ./test.sh gui            your GUI, showing this cluster
 # ./test.sh status         what's running
 # ./test.sh tell <worker> "<command>"   types a command in a worker's console
-# ./test.sh check [test]   pretend players that try everything
+# ./test.sh around [test]  pretend players that try everything with regions around players
+# ./test.sh check [test]   the same for fixed regions. That's after: REGIONS=fixed ./test.sh start
 # ./test.sh crowd [players] [seconds]   many pretend players in one place. With more workers it's
 #                          WORKERS="worker-a worker-b worker-c worker-d" ./test.sh start
 # ./test.sh kill <part>    makes a part crash
@@ -13,6 +14,7 @@ cd "$(dirname "$0")" || exit 1
 WORKERS=${WORKERS:-"worker-a worker-b"}
 ROOT=../..
 RUN=run/26.3
+export REGIONS=${REGIONS:-around-players}
 game_port() { case $1 in worker-a) echo 25621 ;; worker-b) echo 25622 ;; worker-c) echo 25623 ;; worker-d) echo 25624 ;; esac; }
 cluster_port() { case $1 in worker-a) echo 25611 ;; worker-b) echo 25612 ;; worker-c) echo 25613 ;; worker-d) echo 25614 ;; esac; }
 running() { [ -f "$RUN/$1.pid" ] && ps -p "$(cat "$RUN/$1.pid")" -o command= 2>/dev/null | grep -q java; }
@@ -71,7 +73,13 @@ start() {
     running "$1" && return
     case $1 in
     storage) launch storage $RUN java -Xmx512M -jar lib/crosscurrent.jar storage; wait_for storage "Storage ready" 20 ;;
-    master) launch master $RUN java -Xmx256M -Dcrosscurrent.follow=${FOLLOW:-on} -jar lib/crosscurrent.jar master; wait_for master "Master ready" 20 ;;
+    master) # Regions around players, or REGIONS=fixed. The old leases don't fit when that changes.
+        now=$(sed -n 's/^regions=//p' $RUN/crosscurrent.properties 2>/dev/null)
+        if [ "${now:-fixed}" != "$REGIONS" ]; then
+            rm -f $RUN/master.state
+            { grep -v '^regions=' $RUN/crosscurrent.properties; echo "regions=$REGIONS"; } > $RUN/properties.new && mv $RUN/properties.new $RUN/crosscurrent.properties
+        fi
+        launch master $RUN java -Xmx256M -Dcrosscurrent.follow=${FOLLOW:-on} -jar lib/crosscurrent.jar master; wait_for master "Master ready" 20 ;;
     gateway) launch gateway $RUN java -Xmx512M -jar lib/crosscurrent.jar gateway; wait_for gateway "Gateway ready" 20 ;;
     worker-?) worker "$1"
         launch "$1" "$RUN/$1" java -Xmx1500M -DbundlerRepoDir=../paper -jar ../paper/paper.jar --nogui ;;
@@ -95,6 +103,7 @@ start)
     for w in $WORKERS; do wait_for $w "Joined the cluster" 60; done
     start gateway
     # After a restart the master waits until the old leases are over.
+    [ $REGIONS = fixed ] || { echo "Ready. Join localhost with Minecraft 26.3."; exit; }
     n=0; until grep -q "without an owner to" $RUN/master.txt || [ $n -gt 100 ]; do n=$((n + 1)); sleep 0.2; done; sleep 1
     echo "Ready. Join localhost with Minecraft 26.3."
     [ -n "$old" ] || echo "The border between the workers is x = 0."
@@ -105,9 +114,12 @@ gui) # It looks for the key next to itself.
 status) for p in storage master worker-a worker-b worker-c worker-d gateway; do running $p && echo "$p runs" || echo "$p is off"; done ;;
 tell) running "$2" && echo "$3" > "$RUN/$2.in" ;;
 check) shift
-    export FOLLOW=off # Also when a test restarts the master. The test "follow" turns it on by itself.
+    export REGIONS=fixed FOLLOW=off # Also when a test restarts the master. The test "follow" turns it on by itself.
     rm -rf $RUN/bot; mkdir -p $RUN/bot
     javac -d $RUN/bot -cp $RUN/lib/crosscurrent.jar Bot.java Tests.java && java -cp $RUN/bot:$RUN/lib/crosscurrent.jar dev.crosscurrent.gateway.Tests "$@" ;;
+around) shift
+    rm -rf $RUN/bot; mkdir -p $RUN/bot
+    javac -d $RUN/bot -cp $RUN/lib/crosscurrent.jar Bot.java Tests.java AroundPlayers.java && java -cp $RUN/bot:$RUN/lib/crosscurrent.jar dev.crosscurrent.gateway.AroundPlayers "$@" ;;
 crowd) shift
     rm -rf $RUN/bot; mkdir -p $RUN/bot
     javac -d $RUN/bot -cp $RUN/lib/crosscurrent.jar Bot.java Tests.java Crowd.java && java -Xmx4G ${MOBS:+-Dmobs=$MOBS} -cp $RUN/bot:$RUN/lib/crosscurrent.jar dev.crosscurrent.gateway.Crowd "$@" ;;
@@ -120,5 +132,5 @@ stop)
     rm -f $RUN/worker-?.pid
     stop master; stop storage
     ;;
-*) sed -n '2,12p' "$0" ;;
+*) sed -n '2,13p' "$0" ;;
 esac

@@ -85,7 +85,7 @@ final class Player {
 
     /** Null while the player's worker is gone and there's no other one yet. Volatile for lostWorker(). */
     private volatile Backend now;
-    private Backend next;
+    private volatile Backend next;
     /** Where the player was before there was no worker. */
     private Backend gone;
     /** Joining the next worker, also before there's a connection. */
@@ -98,9 +98,9 @@ final class Player {
     private byte[] knownPacks;
     private byte[] input;
     private boolean sprinting;
-    private double x;
+    private volatile double x;
     private double y;
-    private double z;
+    private volatile double z;
     private float yaw;
     private float pitch;
     /** What the player did after the old worker stopped and before the new one started. */
@@ -155,6 +155,17 @@ final class Player {
 
     Message.Online online() {
         return new Message.Online(account.uuid(), account.name(), ping, 0, 0);
+    }
+
+    /** The worker they're on, or null. Not exact, because it can change at any moment. */
+    String worker() {
+        Backend b = next != null ? next : now;
+        return b == null ? null : b.name();
+    }
+
+    /** In blocks, along the longer side. */
+    double distance(double toX, double toZ) {
+        return Math.max(Math.abs(x - toX), Math.abs(z - toZ));
     }
 
     /** The player crossed a border. */
@@ -412,7 +423,7 @@ final class Player {
         try {
             gateway.cluster.joined(account.uuid(), this);
             Optional<Message.Spot> spot = gateway.cluster.lastSpot(account.uuid());
-            Message.Worker worker = gateway.cluster.workerAt(spot.map(Message.Spot::x).orElse(0.0), spot.map(Message.Spot::z).orElse(0.0))
+            Message.Worker worker = gateway.cluster.workerAt(spot.map(Message.Spot::x).orElse(0.0), spot.map(Message.Spot::z).orElse(0.0), this)
                     .orElseThrow(() -> new IOException("There's no worker"));
             Backend first = new Backend(worker, gateway.key);
             lock.lock();
@@ -840,7 +851,7 @@ final class Player {
         }
         gateway.cluster.later(300, () -> locked(() -> {
             if (now != null || moving) return;
-            Optional<Message.Worker> worker = gateway.cluster.workerAt(x, z);
+            Optional<Message.Worker> worker = gateway.cluster.workerAt(x, z, this);
             if (worker.isEmpty()) {
                 recover();
                 return;

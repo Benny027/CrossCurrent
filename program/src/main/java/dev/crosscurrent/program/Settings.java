@@ -3,6 +3,7 @@ package dev.crosscurrent.program;
 import dev.crosscurrent.core.Dimension;
 import dev.crosscurrent.core.LeaseSettings;
 import dev.crosscurrent.core.Region;
+import dev.crosscurrent.master.Master;
 import dev.crosscurrent.secure.Address;
 import java.io.IOException;
 import java.io.Reader;
@@ -10,6 +11,7 @@ import java.io.StringReader;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
@@ -22,7 +24,7 @@ import java.util.regex.Pattern;
  *
  * @param area in chunks, like everything inside CrossCurrent. The file has blocks, because that's what people see.
  */
-record Settings(Set<String> run, Address master, Address storage, Address players, Address gui, Path folder, Region area, int regionX, int regionZ) {
+record Settings(Set<String> run, Address master, Address storage, Address players, Address gui, Path folder, Region area, boolean fixed, int regionX, int regionZ) {
     static final Set<String> PARTS = Set.of("master", "storage", "gateway");
 
     /** What a new file looks like, and what counts for everything that's missing in one. */
@@ -49,7 +51,12 @@ record Settings(Set<String> run, Address master, Address storage, Address player
             # The world has to have all of it already, because the workers don't make new land yet.
             area=-384 -256 383 255
 
-            # The master cuts the area into regions of this many blocks (x and z), and spreads them over the workers.
+            # around-players: the master makes a region where players are, lets it grow ahead of them, and ends it when nobody
+            # is there anymore. fixed: it cuts the whole area into regions, and all of it always runs somewhere.
+            # To go back to fixed, turn everything off and delete master.state. That doesn't delete anything you built.
+            regions=around-players
+
+            # With fixed regions, how big they are, in blocks (x and z).
             # To change this or the area, turn everything off and delete master.state. That doesn't delete anything you built.
             region-size=192 256
             """;
@@ -101,6 +108,8 @@ record Settings(Set<String> run, Address master, Address storage, Address player
         if (!PARTS.containsAll(run)) throw new IllegalArgumentException("run can only be master, storage and gateway");
         int[] a = numbers(p, "area", 4);
         int[] size = numbers(p, "region-size", 2);
+        String regions = p.getProperty("regions").strip();
+        if (!regions.equals("around-players") && !regions.equals("fixed")) throw new IllegalArgumentException("regions has to be around-players or fixed");
         Region area = new Region(Dimension.OVERWORLD, a[0] >> 4, a[1] >> 4, a[2] >> 4, a[3] >> 4);
         if (a[0] % 16 != 0 || a[1] % 16 != 0 || (a[2] + 1) % 16 != 0 || (a[3] + 1) % 16 != 0) {
             throw new IllegalArgumentException("area has to be made of whole chunks. The nearest is " + area.minX() * 16 + " " + area.minZ() * 16 + " "
@@ -111,7 +120,7 @@ record Settings(Set<String> run, Address master, Address storage, Address player
             throw new IllegalArgumentException("region-size has to be two multiples of 16, and at least " + least);
         }
         return new Settings(run, address(p, "master"), address(p, "storage"), address(p, "players"), address(p, "gui"),
-                Path.of(p.getProperty("storage-folder").strip()), area, size[0] / 16, size[1] / 16);
+                Path.of(p.getProperty("storage-folder").strip()), area, regions.equals("fixed"), size[0] / 16, size[1] / 16);
     }
 
     /** A new file, with these values instead of the default ones. */
@@ -133,6 +142,11 @@ record Settings(Set<String> run, Address master, Address storage, Address player
             // Said below.
         }
         throw new IllegalArgumentException(key + " has to be " + count + " whole numbers");
+    }
+
+    /** Those that are always there. */
+    List<Region> regions() {
+        return fixed ? Master.cut(area, regionX, regionZ) : List.of();
     }
 
     Path world() {

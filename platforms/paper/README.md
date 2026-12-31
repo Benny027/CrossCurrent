@@ -28,6 +28,7 @@ It works, on one computer or in a home network. [`crosscurrent.jar`](../../progr
 
 - **Land that runs here** is loaded from the journal and saved to it. Blocks are saved about every second, mobs every
   5 seconds. Paper's own saving is off.
+- **When a region grows**, only the new part is loaded.
 - **When a region is cut**, the part that stays goes on without a break, and nothing in it is loaded again. Players in the
   other part switch to their new worker like at any border, 8 at a time.
 - **It measures what land costs:** mobs and machines in each chunk directly. The rest of a tick is shared out by where the
@@ -36,7 +37,8 @@ It works, on one computer or in a home network. [`crosscurrent.jar`](../../progr
   water that flows over the border or a player who builds there, the owner is asked. It does it or says no.
 - **Players are loaded before they join**, on a thread of their own, so the server never waits for the storage. They're
   saved every second, spread over its 20 ticks.
-- **Land that nobody runs** is shown the way it was saved last, and can't be changed.
+- **Land that nobody runs** is shown the way it was saved last, and can't be changed. When a player is on it, the master
+  hears about it right away and gives it to someone, usually within 0.2 seconds.
 - **Mobs and items that cross** are handed over in one piece, so there's never one too many or too few.
 
 ## Different from a normal server

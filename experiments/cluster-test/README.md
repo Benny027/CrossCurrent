@@ -25,7 +25,9 @@ memory, and Minecraft 26.3. Everything else is set up for you, in `run/26.3/`, w
 4. Join `localhost` with Minecraft **26.3** and your normal account.
 5. `./test.sh stop` when you're done. What you built is still there next time.
 
-You start close to the border between the two workers, which is at **x = 0** (F3 shows your position).
+Land only gets a region when someone is there, so alone you never meet a border, and one worker waits. To try out borders
+alone, start it with fixed regions instead: `REGIONS=fixed ./test.sh start`. Then you start close to the border between the
+two workers, which is at **x = 0** (F3 shows your position). The table is for that.
 
 | Try this | What should happen |
 |---|---|
@@ -58,12 +60,12 @@ a new one. **That deletes everything you built here.**
 | `worker-a`, `worker-b` | 25611 and 25612, 25621 and 25622 for players | Normal Paper 26.3 servers with the [worker plugin](../../platforms/paper) |
 | `worker-c` | 25613, 25623 | A third one, if you want: `./test.sh start worker-c` |
 
-The world is 768 by 512 blocks: x -384 to 383, z -256 to 255. It's cut into 8 regions of 192 by 256 blocks. Past that,
-there's nothing.
+The world is 768 by 512 blocks: x -384 to 383, z -256 to 255. Past that, there's nothing. Fixed
+regions are 192 by 256 blocks, so there are 8.
 
 ## Results (December 27, 2026, everything on one Mac)
 
-`./test.sh check` lets pretend players try everything, on their own gateway with a pretend Mojang. They notice
+`./test.sh check`, for fixed regions, lets pretend players try everything, on their own gateway with a pretend Mojang. They notice
 loading screens, snapping back, holes in the world, mobs that show up twice, and blocks that aren't what they should be.
 All 17 tests take about 10 minutes.
 
@@ -110,6 +112,28 @@ took 27 ms on average and 159 ms at most. They only flew, and didn't build or fi
 With regions that are cut and joined, all tests ran again on December 30, 2026, on 26.3. One check in `cutcrash` failed: it
 counted 2 blocks as refused that were there. The pretend player hadn't waited for the answer after a switch, which was a
 mistake in the test. After fixing that it passed twice, and the other tests that count blocks passed again too.
+
+### Regions around players (December 30, 2026)
+
+`./test.sh around` tries out regions that are made where players are. It takes about 8 minutes.
+
+| Test | What happens | Result |
+|---|---|---|
+| `alone` | Someone joins an empty world, builds, leaves and comes back | One region. They can build 0.1 to 0.3 seconds after joining. It ends about 12 seconds after they leave, and nothing is lost |
+| `fast` | Flying over the whole world at 34 and 60 blocks a second, building all the way | 137 blocks, none refused and none lost. There's always land already |
+| `far` | Two players far apart, and teleports to where nobody is | A worker each. They can build 0.2 to 0.4 seconds after a teleport |
+| `meet` | They come together and build on both sides of the border | None of 36 blocks refused, and both see the same |
+| `crash` | The only worker with land is killed | The land is run again after about 11 seconds, with everything on it |
+| `master` | The master is killed | Building goes on. New land is made once it's back |
+| `storm` | 6 players build all over the world while workers crash 3 times | In the last 4 storms (12 crashes) 7 of 334 blocks were lost, all from the last 1.3 seconds before a crash. Nobody was disconnected |
+
+After a crash, players are put back a few blocks if they fly fast, and nobody can build on that land for about 10 seconds.
+With only two workers that's often everyone.
+
+The same crowd of 99 as below, with 4 workers: never below 19.8 TPS, nobody disconnected or saw a hole in the world, and
+no pause longer than 0.7 seconds. 566 switches took 5 ms on average and 38 ms at most. All land was given back 14 seconds
+after everyone had left. While they walked around together, players were put back 399 times. That's probably one of them
+flying into a mountain on the way, because the workers only once said that someone was too fast.
 
 **A crowd, on December 30, 2026** (`./test.sh crowd` with 4 workers, 99 pretend players and everything on one Mac)
 

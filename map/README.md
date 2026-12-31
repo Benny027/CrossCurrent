@@ -1,7 +1,7 @@
 # map
 
 The lease map: your world from above, with a box around every region that says which lease it has and which worker runs
-it. It only looks, so nothing can go wrong by clicking in it.
+it. Land without a box has no lease, because nobody is there. It only looks, so nothing can go wrong by clicking in it.
 
 Type `leasemap` where CrossCurrent runs (see [program](../program)). It has no sounds and no flashing lights.
 
@@ -11,7 +11,7 @@ Type `leasemap` where CrossCurrent runs (see [program](../program)). It has no s
 | `Lease 1798667908973` | The number of the lease. Every time land changes hands, it gets a new, higher one |
 | `worker-a` | Who runs it |
 | `1.7 ms, 3 players` | How much of each tick (50 ms) the region takes, and who's in it |
-| A box that lights up for a moment | A new lease: the region was just cut, moved, joined or given to someone |
+| A box that lights up for a moment | A new lease: the region was just made, or it grew, shrank, was cut, moved or joined |
 | A dashed line | It's changing or loading right now |
 | Red | Its worker is gone. Others get the land when the lease is over, 10 seconds at most |
 | White dots | Players |

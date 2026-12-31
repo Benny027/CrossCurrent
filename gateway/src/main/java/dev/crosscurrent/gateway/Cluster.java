@@ -14,6 +14,7 @@ import dev.crosscurrent.secure.Refusals;
 import java.io.Closeable;
 import java.io.IOException;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -121,13 +122,30 @@ final class Cluster implements Link.Handler, Closeable {
         return map.workers().stream().filter(w -> w.name().equals(name)).findFirst();
     }
 
-    /** Who runs this place. If nobody does, the worker with the nearest land, or any that's there. */
-    Optional<Message.Worker> workerAt(double x, double z) {
+    /** Closer than this, in chunks, two players probably get the same land. */
+    private static final int TOGETHER = 12;
+
+    /**
+     * Who runs this place, or land close to it. If nobody does, the master makes a region there once the player is
+     * somewhere. So that's with whoever has a player close by, or else the worker with the fewest players.
+     */
+    Optional<Message.Worker> workerAt(double x, double z, Player who) {
         ChunkPos chunk = new ChunkPos(Dimension.OVERWORLD, (int) Math.floor(x) >> 4, (int) Math.floor(z) >> 4);
         Message.RoutingMap now = map;
-        Optional<String> nearest = now.leases().stream().filter(l -> isUp(l.worker()))
+        Optional<String> nearest = now.leases().stream().filter(l -> isUp(l.worker()) && distance(l.region(), chunk) <= TOGETHER * TOGETHER)
                 .min(Comparator.comparingLong((Lease l) -> distance(l.region(), chunk))).map(Lease::worker);
-        return nearest.flatMap(this::worker).or(() -> now.workers().stream().filter(w -> isUp(w.name())).findFirst());
+        if (nearest.isPresent()) return nearest.flatMap(this::worker);
+        Map<String, Integer> counts = new HashMap<>();
+        Player friend = null;
+        for (Player p : players.values()) {
+            String on = p == who ? null : p.worker();
+            if (on == null || !isUp(on)) continue;
+            counts.merge(on, 1, Integer::sum);
+            if (p.distance(x, z) <= TOGETHER * 16 && (friend == null || p.distance(x, z) < friend.distance(x, z))) friend = p;
+        }
+        String with = friend == null ? null : friend.worker();
+        if (with != null) return worker(with);
+        return now.workers().stream().filter(w -> isUp(w.name())).min(Comparator.comparingInt((Message.Worker w) -> counts.getOrDefault(w.name(), 0)).thenComparing(Message.Worker::name));
     }
 
     private static long distance(Region r, ChunkPos c) {

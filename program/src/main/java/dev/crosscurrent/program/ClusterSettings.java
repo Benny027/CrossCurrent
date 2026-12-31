@@ -64,11 +64,16 @@ record ClusterSettings(List<String> workers, String memory, boolean windows, Str
             # tenth. Only change it if another program needs one.
             first-port=25590
 
+            # around-players: the master makes a region where players are, lets it grow ahead of them, and ends it when nobody
+            # is there anymore. fixed: it cuts the whole area into regions, and all of it always runs somewhere.
+            # To go back to fixed, turn everything off and delete master.state. That doesn't delete anything you built.
+            regions=around-players
+
             # What new players start with: creative or survival. This and everything below only counts the first time.
             gamemode=creative
 
-            # The world: its seed, how big it is in blocks (x and z of one corner, and of the other), and how it's cut
-            # into regions. The workers don't make new land yet, so this is everything there is.
+            # The world: its seed, how big it is in blocks (x and z of one corner, and of the other), and how
+            # big fixed regions are. The workers don't make new land yet, so this is everything there is.
             seed=crosscurrent
             area=-384 -256 383 255
             region-size=192 256
@@ -106,7 +111,7 @@ record ClusterSettings(List<String> workers, String memory, boolean windows, Str
 
             Properties machine = new Properties();
             machine.load(new StringReader(Settings.DEFAULT));
-            for (String key : List.of("players", "area", "region-size")) machine.setProperty(key, p.getProperty(key).strip());
+            for (String key : List.of("players", "area", "regions", "region-size")) machine.setProperty(key, p.getProperty(key).strip());
             return new ClusterSettings(names, memory, windows, gamemode, p.getProperty("seed").strip(), players, address, elsewhere, firstPort, machine, Settings.of(machine));
         } catch (IllegalArgumentException e) {
             throw new Problem("In " + file + ": " + e.getMessage());

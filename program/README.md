@@ -84,12 +84,13 @@ folder.
 
 | Setting | What it is |
 |---|---|
-| `workers` | How many Paper servers there are. There's no limit, but each needs memory and at least one region of the world, and a new world has 8. Change it, start again, and the folder is made |
+| `workers` | How many Paper servers there are. There's no limit, but each needs memory. Workers without players wait. Change it, start again, and the folder is made |
 | `worker-memory` | The most memory for each of them |
 | `worker-windows` | `yes` opens Paper's own window for each of them, with its console and players. Closing one turns that server off |
 | `players` | Where players join |
 | `address`, `elsewhere` | For [more computers](#use-more-computers-or-vms) |
 | `first-port` | The machines use the ports from this one to 40 higher, and two more for each worker after the tenth |
+| `regions` | `around-players`: land only runs where players are, and gets a lease when someone comes. `fixed`: the whole world always runs, cut into regions of `region-size`. To go back to `fixed`, turn everything off and delete `master/master.state` first |
 | `gamemode`, `seed`, `area`, `region-size` | What a new world is like. These only count the first time |
 
 To start over, turn everything off and delete the folder. **That deletes the world too.**

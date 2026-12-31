@@ -11,7 +11,7 @@ import java.util.Set;
 import java.util.TreeMap;
 
 /**
- * The master's list of who runs what. Regions in it never overlap, and a change never leaves a gap.
+ * The master's list of who runs what. Regions in it never overlap, and a change only leaves a gap if that's asked for.
  *
  * <p>It never looks at the clock itself: every time is passed in, in milliseconds on the cluster's
  * shared clock. It isn't safe to use from more than one thread at once.
@@ -67,6 +67,11 @@ public final class LeaseTable {
     /** The version the next lease or change gets. */
     public long nextVersion() {
         return nextVersion;
+    }
+
+    /** A version that this table won't use for anything else. */
+    public long reserveVersion() {
+        return nextVersion++;
     }
 
     /** Every lease, also expired ones that are waiting for a new owner. */
@@ -152,6 +157,14 @@ public final class LeaseTable {
      * to every worker in it, then pass their answers to confirm().
      */
     public Change schedule(Collection<Long> from, List<Placement> to, long executeAt, long now) {
+        return schedule(from, to, executeAt, now, false);
+    }
+
+    /**
+     * With gaps, the new regions may leave some of the old land without a lease, or all of it. Nobody may get that land
+     * until the margin after the change is over, because the old owner's clock could be a bit behind.
+     */
+    public Change schedule(Collection<Long> from, List<Placement> to, long executeAt, long now, boolean gaps) {
         if (executeAt <= now) throw new IllegalArgumentException("It's too late to do that");
         List<Entry> old = new ArrayList<>();
         for (long version : new LinkedHashSet<>(from)) {
@@ -160,7 +173,7 @@ public final class LeaseTable {
             if (e.change != null) throw new IllegalStateException(e.lease + " is already being changed");
             old.add(e);
         }
-        checkSameChunks(old.stream().map(e -> e.lease.region()).toList(), to.stream().map(Placement::region).toList());
+        checkSameChunks(old.stream().map(e -> e.lease.region()).toList(), to.stream().map(Placement::region).toList(), gaps);
 
         List<Lease> starts = new ArrayList<>();
         for (Placement p : to) starts.add(new Lease(nextVersion++, p.region(), p.worker()));
@@ -246,7 +259,7 @@ public final class LeaseTable {
         return e;
     }
 
-    private void checkSameChunks(List<Region> old, List<Region> wanted) {
+    private void checkSameChunks(List<Region> old, List<Region> wanted, boolean gaps) {
         if (old.isEmpty()) throw new IllegalArgumentException("Nothing to change");
         for (int i = 0; i < wanted.size(); i++) {
             Region region = wanted.get(i);
@@ -260,6 +273,12 @@ public final class LeaseTable {
         }
         // Neither list overlaps itself, so they match when nothing of the old regions is left over
         // and both have the same number of chunks.
+        if (gaps) {
+            List<Region> outside = wanted;
+            for (Region region : old) outside = outside.stream().flatMap(r -> r.without(region).stream()).toList();
+            if (!outside.isEmpty()) throw new IllegalArgumentException("The new regions have chunks that the old ones didn't");
+            return;
+        }
         List<Region> left = old;
         for (Region region : wanted) left = left.stream().flatMap(r -> r.without(region).stream()).toList();
         long before = old.stream().mapToLong(Region::chunks).sum();

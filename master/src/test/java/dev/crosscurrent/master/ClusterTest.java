@@ -28,6 +28,11 @@ class ClusterTest {
     /** Players that cost nothing. */
     private final List<ChunkPos> people = new ArrayList<>();
     private int saves;
+    /** Someone who just joined on their worker, also while another one still runs the land there. */
+    private ChunkPos justJoined;
+    private List<Region> regions = REGIONS;
+    /** For regions around players: which worker someone joined that nobody runs the land of. */
+    private final Map<ChunkPos, String> guests = new HashMap<>();
     private final List<String> said = new ArrayList<>();
 
     private record Later(long at, Runnable what) {}
@@ -55,6 +60,8 @@ class ClusterTest {
         final Map<Long, Change> planned = new HashMap<>();
         final Set<Long> loaded = new HashSet<>();
         long frozenUntil;
+        /** When in every second it asks for more time. */
+        long second;
         boolean alive = true;
         boolean off;
 
@@ -78,11 +85,11 @@ class ClusterTest {
             if (!alive || now < frozenUntil) return;
             in.deliver();
             for (Lease l : held.running(now)) if (loaded.add(l.version())) out.send(() -> master.running(name, l.version()));
-            if (now % 1_000 == 0) {
+            if (now % 1_000 == second) {
                 long asked = now;
                 List<Long> versions = held.toRenew(now);
                 int run = masterRun;
-                Message.Stats stats = stats(held.running(now));
+                Message.Stats stats = stats(name, held.running(now));
                 out.send(() -> {
                     Set<Long> ok = master.renew(name, versions, stats, now);
                     if (run == masterRun) in.send(() -> held.renewed(ok, asked));
@@ -91,7 +98,7 @@ class ClusterTest {
         }
     }
 
-    private Message.Stats stats(List<Lease> leases) {
+    private Message.Stats stats(String worker, List<Lease> leases) {
         double load = 2;
         List<Message.Busy> regions = new ArrayList<>();
         List<Message.Online> here = new ArrayList<>();
@@ -106,7 +113,13 @@ class ClusterTest {
                 z[c.getKey().z() - r.minZ()] += (int) (cost * 1000);
             }
             regions.add(new Message.Busy(l.version(), 0, 0, 0, x, z));
-            for (ChunkPos p : people) if (r.contains(p)) here.add(new Message.Online(new UUID(0, here.size()), "Someone", 0, p.x() * 16 + 3, p.z() * 16 + 3));
+            for (ChunkPos p : people) if (r.contains(p) && !p.equals(justJoined)) here.add(new Message.Online(new UUID(0, here.size()), "Someone", 0, p.x() * 16 + 3, p.z() * 16 + 3));
+        }
+        for (ChunkPos p : people) {
+            String first = workers.values().stream().filter(f -> f.alive && now >= f.frozenUntil).map(f -> f.name).findFirst().orElse("");
+            if (!guests.getOrDefault(p, first).equals(worker)) continue;
+            boolean elsewhere = workers.values().stream().anyMatch(f -> f.alive && f.held.running(now).stream().anyMatch(l -> l.region().contains(p)));
+            if (!elsewhere || p.equals(justJoined)) here.add(new Message.Online(new UUID(1, here.size()), "Someone", 0, p.x() * 16 + 3, p.z() * 16 + 3));
         }
         return new Message.Stats(20, load, 0, 0, 0, 0, 0, 0, 0, here, regions);
     }
@@ -130,7 +143,7 @@ class ClusterTest {
     private void startMaster() {
         masterRun++;
         int run = masterRun;
-        master = new Cluster(LeaseSettings.DEFAULT, AREA, REGIONS, saved, new Cluster.Outside() {
+        master = new Cluster(LeaseSettings.DEFAULT, AREA, regions, saved, new Cluster.Outside() {
             @Override public void send(String worker, Message m) {
                 Fake f = workers.get(worker);
                 if (f != null && f.alive) f.in.send(() -> f.arrived(m));
@@ -181,6 +194,312 @@ class ClusterTest {
     private int runs(String worker) { return workers.get(worker).held.running(now).size(); }
 
     private int owned() { return workers.values().stream().filter(f -> f.alive).mapToInt(f -> f.held.running(now).size()).sum(); }
+
+    // ---- Regions around players ----
+
+    private static ChunkPos at(int x, int z) { return new ChunkPos(Dimension.OVERWORLD, x, z); }
+
+    private void aroundPlayers(String... names) {
+        regions = List.of();
+        startMaster();
+        for (String n : names) join(n);
+        run(5_000);
+    }
+
+    private String at(ChunkPos p) {
+        return workers.values().stream().filter(f -> f.alive && f.held.running(now).stream().anyMatch(l -> l.region().contains(p))).map(f -> f.name).findFirst().orElse("nobody");
+    }
+
+    /** Whether everything this far around someone runs somewhere. */
+    private boolean hasLand(ChunkPos p, int far) {
+        for (int x = Math.max(-24, p.x() - far); x <= Math.min(23, p.x() + far); x++)
+            for (int z = Math.max(-16, p.z() - far); z <= Math.min(15, p.z() + far); z++) if (at(at(x, z)).equals("nobody")) return false;
+        return true;
+    }
+
+    @Test
+    void withoutPlayersNobodyHasALease() {
+        aroundPlayers("worker-a", "worker-b", "worker-c", "worker-d");
+        run(30_000);
+        assertEquals(0, owned());
+        assertEquals(0, map.leases().size());
+        people.add(at(3, 2));
+        run(2_000);
+        assertEquals(1, owned(), "One player needs one region");
+        assertTrue(hasLand(at(3, 2), Cluster.NEED));
+        people.clear();
+        run(9_000);
+        assertEquals(1, owned(), "They could come right back");
+        run(8_000);
+        assertEquals(0, owned());
+        assertEquals(0, map.leases().size());
+        people.add(at(3, 2));
+        run(2_000);
+        assertEquals(1, owned());
+        assertTrue(triggers.isEmpty());
+    }
+
+    @Test
+    void theRegionGrowsAheadOfAPlayerAndEndsBehindThem() {
+        aroundPlayers("worker-a", "worker-b");
+        people.add(at(-22, 0));
+        run(3_000);
+        // As fast as an elytra with fireworks: more than two chunks a second.
+        for (int x = -22; x <= 22; x++) {
+            people.set(0, at(x, x % 5));
+            run(400);
+            assertTrue(hasLand(at(x, x % 5), 3), "Too late at " + x);
+        }
+        run(20_000);
+        assertEquals(1, owned());
+        assertEquals("nobody", at(at(-22, 0)));
+        assertTrue(land() <= 32 * 32, land() + " chunks");
+        long before = saves;
+        run(60_000);
+        assertEquals(before, saves, "Someone who stands still changes nothing");
+    }
+
+    @Test
+    void someoneFarAwayGetsAWorkerOfTheirOwn() {
+        aroundPlayers("worker-a", "worker-b", "worker-c");
+        people.add(at(-20, -12));
+        run(2_000);
+        people.add(at(20, 12));
+        run(2_000);
+        people.add(at(18, 10));
+        run(5_000);
+        assertEquals(2, owned());
+        assertNotEquals(at(at(-20, -12)), at(at(20, 12)));
+        assertEquals(at(at(20, 12)), at(at(18, 10)));
+    }
+
+    @Test
+    void twoWhoMeetKeepOneBorderBetweenThem() {
+        aroundPlayers("worker-a", "worker-b");
+        people.add(at(-20, 0));
+        run(2_000);
+        people.add(at(20, 0));
+        run(2_000);
+        for (int i = 20; i >= 2; i--) {
+            people.set(0, at(-i, 0));
+            people.set(1, at(i, 0));
+            run(1_000);
+            for (ChunkPos p : people) assertTrue(hasLand(p, 6));
+        }
+        run(30_000);
+        assertNotEquals(at(people.get(0)), at(people.get(1)));
+        // One goes home. The other needs what they had, so it doesn't stay with an empty worker.
+        people.remove(1);
+        run(40_000);
+        assertEquals(1, owned());
+        assertTrue(hasLand(people.get(0), Cluster.NEED));
+    }
+
+    @Test
+    void aCrashDoesntLeaveAPlayerWithoutLand() {
+        aroundPlayers("worker-a", "worker-b");
+        people.add(at(0, 0));
+        run(3_000);
+        String had = at(at(0, 0));
+        String other = had.equals("worker-a") ? "worker-b" : "worker-a";
+        workers.get(had).alive = false;
+        master.left(had);
+        guests.put(at(0, 0), other); // The gateway brings them there.
+        run(13_000);
+        assertEquals(other, at(at(0, 0)));
+        assertTrue(hasLand(at(0, 0), Cluster.NEED));
+        // Land that nobody's on isn't given to anyone after a crash.
+        workers.get(other).alive = false;
+        master.left(other);
+        people.clear();
+        join("worker-c");
+        run(15_000);
+        assertEquals(0, owned());
+        assertEquals(0, map.leases().size());
+    }
+
+    @Test
+    void whoeverTookOverKeepsThePlayersWhenTheCrashedOneIsBack() {
+        aroundPlayers("worker-a", "worker-b");
+        people.add(at(0, 0));
+        run(3_000);
+        String had = at(at(0, 0));
+        String other = had.equals("worker-a") ? "worker-b" : "worker-a";
+        workers.get(had).alive = false;
+        master.left(had);
+        guests.put(at(0, 0), other);
+        run(5_000);
+        join(had);
+        run(10_000);
+        assertEquals(other, at(at(0, 0)));
+    }
+
+    /** The old owner still runs it for up to a second, and only the old master knew. */
+    @Test
+    void aMasterThatCrashesWhileLandIsGivenUpDoesntGiveItToSomeoneElseTooEarly() {
+        for (int millis = 0; millis < 1_600; millis += 40) {
+            workers.clear();
+            guests.clear();
+            people.clear();
+            saved = State.fresh(now);
+            aroundPlayers("worker-a", "worker-b");
+            workers.get("worker-b").second = 400;
+            people.add(at(-18, 0));
+            guests.put(at(-18, 0), "worker-a");
+            run(3_000);
+            people.clear();
+            long had = workers.get("worker-a").held.running(now).getFirst().version();
+            for (int i = 0; i < 1_000 && saved.leases().stream().anyMatch(l -> l.version() == had); i++) run(STEP);
+            assertTrue(saved.leases().stream().noneMatch(l -> l.version() == had));
+            run(millis);
+            // Someone else arrives right then, on the other worker.
+            justJoined = at(-18, 1);
+            people.add(at(-18, 1));
+            guests.put(at(-18, 1), "worker-b");
+            startMaster();
+            for (Fake w : workers.values()) master.joined(new Message.Hello(0, "worker", w.name, "127.0.0.1", 1, 2), now);
+            run(3_000); // This looks at every moment whether two run the same land.
+            justJoined = null;
+            run(11_000);
+            assertTrue(hasLand(at(-18, 1), Cluster.NEED));
+        }
+    }
+
+    @Test
+    void someoneWhoStandsStillHasOneRegionWhereverTheyWentBefore() {
+        aroundPlayers("worker-a", "worker-b");
+        people.add(at(0, 0));
+        for (int i = 0; i < 60; i++) {
+            ChunkPos to = people.getFirst();
+            for (int j = 0; j < 4; j++) {
+                to = at(Math.clamp(to.x() + random.nextInt(9) - 4, -24, 23), Math.clamp(to.z() + random.nextInt(9) - 4, -16, 15));
+                people.set(0, to);
+                run(1_000);
+            }
+            run(20_000);
+            assertEquals(1, owned(), "At " + to);
+            assertTrue(hasLand(to, Cluster.NEED));
+        }
+    }
+
+    @Test
+    void landNextToAPlayerGoesToTheirWorkerAfterACrash() {
+        aroundPlayers("worker-a", "worker-b");
+        people.add(at(-14, 0));
+        run(3_000);
+        // On the way, so there are pieces that aren't joined yet.
+        for (int x = -14; x <= 4; x++) {
+            people.set(0, at(x, 0));
+            guests.put(at(x, 0), "worker-b");
+            run(400);
+        }
+        String had = at(at(4, 0));
+        String other = had.equals("worker-a") ? "worker-b" : "worker-a";
+        assertTrue(runs(had) > 1);
+        guests.put(at(4, 0), other);
+        workers.get(had).alive = false;
+        master.left(had);
+        run(3_000);
+        join(had);
+        for (int i = 0; i < 12_000 / STEP; i++) {
+            run(STEP);
+            assertEquals(0, runs(had), "Every piece should go to the worker that has the player");
+        }
+        assertTrue(hasLand(at(4, 0), Cluster.NEED));
+    }
+
+    @Test
+    void someoneWhoIsNotOnAnyListForAMomentKeepsTheirLand() {
+        aroundPlayers("worker-a", "worker-b");
+        people.add(at(-20, 0));
+        run(2_000);
+        people.add(at(20, 0));
+        run(2_000);
+        people.set(0, at(-14, 0));
+        run(2_000);
+        for (int i = 20; i >= -3; i--) {
+            people.set(1, at(i, 0));
+            run(1_000);
+        }
+        run(20_000);
+        String had = at(at(-14, 0));
+        assertNotEquals(had, at(at(-3, 0)));
+        for (int i = 0; i < 10; i++) {
+            people.remove(at(-14, 0));
+            run(1_500);
+            assertEquals(had, at(at(-14, 0)));
+            people.add(at(-14, 0));
+            run(4_000);
+            assertEquals(had, at(at(-14, 0)));
+        }
+    }
+
+    @Test
+    void oldRegionsEndAfterAnUpdate() {
+        startMaster();
+        join("worker-a");
+        join("worker-b");
+        run(10_000);
+        assertEquals(8, owned());
+        people.add(at(-20, 0));
+        regions = List.of();
+        startMaster();
+        for (Fake f : workers.values()) master.joined(new Message.Hello(0, "worker", f.name, "127.0.0.1", 1, 2), now);
+        run(60_000);
+        assertTrue(hasLand(at(-20, 0), Cluster.NEED));
+        assertTrue(land() < 32 * 32, land() + " chunks");
+        assertEquals("nobody", at(at(20, 0)));
+    }
+
+    @Test
+    void aDrainedWorkerKeepsNothing() {
+        aroundPlayers("worker-a", "worker-b");
+        people.add(at(0, 0));
+        run(3_000);
+        String had = at(at(0, 0));
+        assertNull(master.drain(had, false, now));
+        for (int x = 0; x < 20; x++) {
+            people.set(0, at(x, 0));
+            run(1_000);
+        }
+        run(5_000);
+        assertEquals(0, runs(had));
+        assertTrue(hasLand(people.get(0), Cluster.NEED));
+    }
+
+    /** Everything at once: players everywhere, crashes, frozen workers and new masters. Two may never run the same land. */
+    @ParameterizedTest
+    @ValueSource(longs = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30})
+    void playersEverywhereAndThingsGoingWrong(long seed) {
+        random.setSeed(seed);
+        aroundPlayers("worker-a", "worker-b", "worker-c", "worker-d");
+        for (int i = 0; i < 12; i++) people.add(at(random.nextInt(48) - 24, random.nextInt(32) - 16));
+        for (int second = 0; second < 400; second++) {
+            for (int i = 0; i < people.size(); i++) {
+                ChunkPos p = people.get(i);
+                if (random.nextInt(60) == 0) p = at(random.nextInt(48) - 24, random.nextInt(32) - 16);
+                people.set(i, at(Math.clamp(p.x() + random.nextInt(3) - 1, -24, 23), Math.clamp(p.z() + random.nextInt(3) - 1, -16, 15)));
+            }
+            Fake f = new ArrayList<>(workers.values()).get(random.nextInt(4));
+            if (random.nextInt(40) == 0) f.frozenUntil = now + random.nextInt(15_000);
+            if (random.nextInt(60) == 0) {
+                f.alive = false;
+                master.left(f.name);
+                join(f.name);
+            }
+            if (random.nextInt(90) == 0) {
+                startMaster();
+                for (Fake w : workers.values()) master.joined(new Message.Hello(0, "worker", w.name, "127.0.0.1", 1, 2), now);
+            }
+            run(1_000);
+        }
+        for (Fake f : workers.values()) f.frozenUntil = 0;
+        run(60_000);
+        for (ChunkPos p : people) assertTrue(hasLand(p, Cluster.NEED), p + " has no land");
+        List<Lease> all = workers.values().stream().flatMap(f -> f.held.running(now).stream()).toList();
+        assertEquals(all.size(), map.leases().size());
+        assertTrue(all.size() <= 20, all.size() + " regions: " + all);
+    }
 
     @Test
     void landIsSharedFairlyAndInOnePiece() {

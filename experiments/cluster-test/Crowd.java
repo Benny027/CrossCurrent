@@ -18,6 +18,8 @@ final class Crowd {
     private static volatile double x, z, around = 10_000;
     private static volatile boolean building;
     private static volatile boolean stop;
+    /** How many regions there are when nobody is here. */
+    private static final int LEFT = "fixed".equals(System.getenv("REGIONS")) ? 8 : 0;
 
     public static void main(String[] args) throws Exception {
         int players = args.length > 0 ? Integer.parseInt(args[0]) : 99, seconds = args.length > 1 ? Integer.parseInt(args[1]) : 90;
@@ -83,9 +85,9 @@ final class Crowd {
         for (Bot b : List.copyOf(bots)) b.close();
         for (int i = 0; i < 240; i++) {
             Thread.sleep(1000);
-            if (regions() == 8) break;
+            if (regions() == LEFT) break;
         }
-        say(regions() == 8 ? "All land is whole again" : "PROBLEM: the land is still cut into " + regions());
+        say(regions() == LEFT ? "All land is " + (LEFT == 0 ? "given back" : "whole again") : "PROBLEM: there are still " + regions() + " regions");
         System.exit(0);
     }
 

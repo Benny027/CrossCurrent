@@ -29,6 +29,7 @@ Full details are in the [architecture doc](docs/architecture.md).
 
 ## Planned features
 
+- **Regions where the players are.** Land gets a region when someone comes close, and loses it when everyone has left. Empty land costs nothing.
 - **Regions that reshape themselves.** They split, merge and move between workers based on load, so a crowd gets spread out.
 - **One owner per region.** Each region is leased to a single worker, and saves from an outdated lease are rejected.
 - **Crash recovery.** If a worker dies, its regions move to the others and players stay connected through a short freeze.

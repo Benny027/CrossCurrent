@@ -17,13 +17,13 @@ import java.nio.file.Path;
 import java.util.*;
 import java.util.function.BooleanSupplier;
 
-/** Checks the whole cluster with pretend players: ./test.sh check [test...] */
+/** Checks the whole cluster with pretend players, when it runs with regions=fixed: ./test.sh check [test...] */
 final class Tests {
-    private static int problems;
+    static int problems;
     /** Connected the same way as the real GUI. */
     private static SecureConnection gui;
-    private static volatile ClusterSnapshot cluster;
-    private static final List<String> log = Collections.synchronizedList(new ArrayList<>());
+    static volatile ClusterSnapshot cluster;
+    static final List<String> log = Collections.synchronizedList(new ArrayList<>());
 
     interface Test { void run() throws Exception; }
 
@@ -95,7 +95,7 @@ final class Tests {
         check(b.name + " is still connected, noticed nothing, longest time without any packet " + b.longestSilence + " ms, " + b.blankTicks + " ticks with a hole in the world", !b.failed);
     }
 
-    private static void watchCluster() throws IOException {
+    static void watchCluster() throws IOException {
         gui = SecureConnection.connect(new Address("127.0.0.1", Wire.PORT), ClusterKey.read(Bot.KEY), SecureConnection.GUI);
         DataInputStream in = new DataInputStream(new BufferedInputStream(gui.in()));
         if (in.readInt() != Wire.HEADER) throw new IOException("The master and this test are different versions");

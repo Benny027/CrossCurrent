@@ -7,6 +7,7 @@ import dev.crosscurrent.core.Region;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Scanner;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -28,6 +29,8 @@ class SettingsTest {
         Settings s = read(Settings.DEFAULT);
         assertEquals(Settings.PARTS, s.run());
         assertEquals(Region.between(Dimension.OVERWORLD, -24, -16, 23, 15), s.area());
+        assertEquals(List.of(), s.regions(), "They're made where players are");
+        assertEquals(8, read("regions=fixed").regions().size());
         assertEquals(12, s.regionX());
         assertEquals(16, s.regionZ());
         assertEquals(25600, s.master().port());
@@ -54,6 +57,7 @@ class SettingsTest {
         wrong("area=255 0 0 255", "lower one");
         wrong("region-size=100 256", "multiples of 16");
         wrong("region-size=32 256", "at least 64");
+        wrong("regions=some", "around-players or fixed");
         wrong("regionsize=192 256", "no setting called regionsize");
     }
 

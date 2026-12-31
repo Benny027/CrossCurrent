@@ -76,6 +76,9 @@ final class Worker implements Link.Handler {
     private final List<Later> laters = new ArrayList<>();
     private long tick;
     private long lastSecond;
+    private long lastRenew;
+    /** The master makes land where players are, so it hears about someone without any right away. */
+    private static final long SOON = 200;
     private volatile boolean closed;
 
     Worker(JavaPlugin plugin, WorkerSettings settings, ClusterKey key) {
@@ -233,6 +236,7 @@ final class Worker implements Link.Handler {
         safely(land::tickEnd);
         safely(mobs::tickEnd);
         safely(people::tickEnd);
+        if (here() - lastRenew >= SOON && people.someoneNeedsLand()) safely(this::renew);
         if (here() - lastSecond < 1_000) return;
         lastSecond = here();
         safely(this::renew);
@@ -242,6 +246,7 @@ final class Worker implements Link.Handler {
     }
 
     private void renew() {
+        lastRenew = here();
         if (master == null || held == null) return;
         long asked = here();
         List<Long> versions = clock.isKnown() ? held.toRenew(clock.now(asked)) : List.of();

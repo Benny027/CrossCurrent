@@ -246,8 +246,9 @@ final class Launcher {
 
     /** It still starts them, because only the user knows what they want. */
     private void warnIfTooMany(int here) throws IOException, Problem {
-        if (settings.isHere("master") && settings.workers().size() > regions()) {
-            System.out.println("There are " + settings.workers().size() + " workers, but the world only has " + regions()
+        int regions = settings.isHere("master") ? regions() : 0;
+        if (regions > 0 && settings.workers().size() > regions) {
+            System.out.println("There are " + settings.workers().size() + " workers, but the world only has " + regions
                     + " regions. Each region runs on one worker, so some will have nothing to do.");
         }
         String memory = settings.memory();
@@ -259,9 +260,9 @@ final class Launcher {
         }
     }
 
+    /** How many regions are always there. None if they're made around players. */
     private static int regions() throws IOException, Problem {
-        Settings s = Settings.read(Path.of("master").resolve(Main.SETTINGS));
-        return Math.ceilDiv((int) s.area().sizeX(), s.regionX()) * Math.ceilDiv((int) s.area().sizeZ(), s.regionZ());
+        return Settings.read(Path.of("master").resolve(Main.SETTINGS)).regions().size();
     }
 
     private void startAndWait(List<Machine> some) throws Exception {

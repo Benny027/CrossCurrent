@@ -82,6 +82,15 @@ final class Cluster {
     private static final double WORTH_FOLLOWING = 1;
     /** A worker takes this many players at once. More would have to wait on land that isn't their worker's anymore, and notice it. */
     private static final int MOST_FOLLOWING = 8;
+    // Only when regions are made around players. In chunks.
+    /** This much around every player always has a lease. Minecraft runs up to 6 chunks around them. */
+    static final int NEED = 8;
+    /** Land that's farther away than this is given up. */
+    static final int KEEP = 12;
+    /** How long land without anyone around it stays, for someone who comes right back. */
+    private static final long END_AFTER = 10_000;
+    /** The same for a part of a region where someone else still is, and for land that only another worker's players need. */
+    private static final long TRIM_AFTER = 5_000;
     /** After a change, workers still report the average from before for this long. */
     private static final long OLD_NUMBERS = 6_000;
 
@@ -130,6 +139,25 @@ final class Cluster {
     private final Set<Region> joinAnyway = new HashSet<>();
     /** The most chunks that a region has when it isn't cut. */
     private final long whole;
+    /** Regions are made where players are, and end when nobody's there. Otherwise it's always the same regions, and all of the world. */
+    private final boolean aroundPlayers;
+    /** Someone said where their players are. */
+    private boolean lookAgain;
+    /** Land that was just given up, and until when nobody else may have it. */
+    private final Map<Region, Long> cooling = new HashMap<>();
+    /**
+     * What the change that's planned now gives up. Its old owner runs it until the change is due. If the master restarts
+     * right before that, it has to remember this, or it could give the land to someone else too early.
+     */
+    private List<Lease> givenUp = List.of();
+    /** Leases of a worker that just joined, until it says that it still has them. After a crash it doesn't. */
+    private final Set<Long> unsure = new HashSet<>();
+    /** By version: since when nobody of its worker's players is around. */
+    private final Map<Long, Long> emptySince = new HashMap<>();
+    /** By worker: since when some of its land lies together, but doesn't make one rectangle. */
+    private final Map<String, Long> raggedSince = new HashMap<>();
+    /** By version: since when some of it isn't needed. */
+    private final Map<Long, Long> unusedSince = new HashMap<>();
     /** What to say about the change once it's done, or null. */
     private String story;
     /** How long the land stays like that afterwards. */
@@ -147,10 +175,12 @@ final class Cluster {
     private long gatherUntil;
     private long mapNumber;
 
+    /** Without any regions, it makes them around players. */
     Cluster(LeaseSettings settings, Region area, List<Region> regions, State saved, Outside outside, long now) {
         this.settings = settings;
         this.area = area;
         this.regions = List.copyOf(regions);
+        this.aroundPlayers = regions.isEmpty();
         this.whole = regions.stream().mapToLong(Region::chunks).max().orElse(1);
         this.outside = outside;
         this.table = new LeaseTable(settings, saved.next());
@@ -170,6 +200,8 @@ final class Cluster {
         w.hello = hello;
         w.connected = true;
         w.knowsTime = false;
+        for (Lease l : leases(w.name)) unsure.add(l.version());
+        w.stats = null; // After a crash, the players it had are somewhere else.
         w.lastReply = now;
         w.turningOff = false;
         w.off = false;
@@ -198,12 +230,15 @@ final class Cluster {
         w.lastReply = now;
         w.knowsTime = true;
         w.stats = stats;
+        lookAgain = true;
         measure(w, stats, now);
         if (w.triggered) {
             w.triggered = false;
             outside.log(name + " is back", false);
         }
-        return table.renew(name, versions, now);
+        Set<Long> renewed = table.renew(name, versions, now);
+        unsure.removeAll(renewed);
+        return renewed;
     }
 
     private void measure(Worker w, Message.Stats stats, long now) {
@@ -227,33 +262,32 @@ final class Cluster {
 
     /** Land has new leases. Until its workers have measured it, the old numbers say what it probably costs. */
     private void expect(List<Lease> old, List<Lease> next, long now) {
-        Set<String> touched = new HashSet<>();
+        Map<String, Double> moved = new HashMap<>();
         for (Lease l : next) {
             Cost c = Cost.none(l.region());
             for (Lease o : old) if (costs.containsKey(o.version())) c.addPartOf(o.region(), costs.get(o.version()), l.region());
             // If nobody measured the old ones yet, it stays unknown. That's not the same as quiet.
             if (old.stream().filter(o -> o.region().overlaps(l.region())).allMatch(o -> costs.containsKey(o.version()))) costs.put(l.version(), c);
-            add(l.worker(), c.total(), touched);
+            moved.merge(l.worker(), c.total(), Double::sum);
         }
         for (Lease o : old) {
-            add(o.worker(), -cost(o), touched);
+            moved.merge(o.worker(), -cost(o), Double::sum);
             costs.remove(o.version());
             settled.remove(o.version());
             running.remove(o.version());
             expired.remove(o.version());
+            unusedSince.remove(o.version());
+            emptySince.remove(o.version());
+            unsure.remove(o.version());
         }
-        for (String name : touched) {
-            Worker w = workers.get(name);
+        for (var m : moved.entrySet()) {
+            Worker w = workers.get(m.getKey());
+            // When it only joined its own land, everything it measures is still right.
+            if (w == null || Math.abs(m.getValue()) < 0.01 && aroundPlayers) continue;
+            w.load = Math.max(0, w.load + m.getValue());
             w.oldNumbersUntil = now + OLD_NUMBERS;
             w.busySince = 0;
         }
-    }
-
-    private void add(String worker, double cost, Set<String> touched) {
-        Worker w = workers.get(worker);
-        if (w == null) return;
-        w.load = Math.max(0, w.load + cost);
-        touched.add(worker);
     }
 
     void ready(long id, String worker, boolean ok, long now) {
@@ -273,7 +307,8 @@ final class Cluster {
 
     void running(String worker, long version) {
         running.add(version);
-        lease(version).ifPresent(l -> outside.log(worker + " runs " + name(l.region()), false));
+        // Around players it would say this with every few steps they take.
+        if (!aroundPlayers) lease(version).ifPresent(l -> outside.log(worker + " runs " + name(l.region()), false));
     }
 
     // ---- Every few milliseconds ----
@@ -283,11 +318,18 @@ final class Cluster {
         if (!events.executed().isEmpty()) failedMoves = 0;
         for (Change done : events.executed()) {
             boolean told = change != null && change.id() == done.id() && story != null;
-            if (told) outside.log(story, false);
-            else outside.log("Moved " + done.stops().size() + (done.stops().size() == 1 ? " region" : " regions") + " to "
+            if (told && !story.isEmpty()) outside.log(story, false);
+            if (!told) outside.log("Moved " + done.stops().size() + (done.stops().size() == 1 ? " region" : " regions") + " to "
                     + String.join(", ", new java.util.TreeSet<>(done.starts().stream().map(Lease::worker).toList())), false);
+            for (Lease l : done.starts()) {
+                // Land that was only tidied up stays settled for as long as it was.
+                long until = told && !story.isEmpty() ? now + settle : done.stops().stream().filter(o -> o.region().overlaps(l.region()))
+                        .mapToLong(o -> settled.getOrDefault(o.version(), 0L)).max().orElse(0);
+                if (until > now) settled.put(l.version(), until);
+            }
+            List<Region> stay = done.starts().stream().map(Lease::region).toList();
+            for (Lease o : done.stops()) for (Region r : Zones.without(o.region(), stay)) cooling.put(r, now + settings.margin());
             expect(done.stops(), done.starts(), now);
-            if (told) for (Lease l : done.starts()) settled.put(l.version(), now + settle);
         }
         for (Change off : events.cancelled()) tellCancelled(off);
         boolean changed = !events.executed().isEmpty() | noteExpired(events.expired());
@@ -307,6 +349,7 @@ final class Cluster {
             }
         }
         changed |= giveOut(now);
+        if (aroundPlayers) changed |= makeLand(now);
         if (changed) {
             save();
             sendMap();
@@ -354,8 +397,16 @@ final class Cluster {
             never.sort(order);
             for (Region r : never) given.add(table.grant(r, pick(r, able, share), now));
         }
+        boolean ended = false;
         for (Lease l : table.leases().stream().sorted(Comparator.comparing(Lease::region, order)).toList()) {
             if (!expired.contains(l.version()) || isCommitted(l)) continue;
+            if (aroundPlayers && people().stream().noneMatch(p -> Zones.around(p.x, p.z, KEEP, area).orElseThrow().overlaps(l.region()))) {
+                // Its worker stopped running it a while ago, and nobody's there to need it.
+                table.release(l.version());
+                expect(List.of(l), List.of(), now);
+                ended = true;
+                continue;
+            }
             // Picked while it still counts as expired. Otherwise it would count for its old owner.
             String to = pick(l.region(), able, share);
             expired.remove(l.version());
@@ -363,7 +414,7 @@ final class Cluster {
             expect(List.of(l), List.of(next), now);
             given.add(next);
         }
-        if (given.isEmpty()) return false;
+        if (given.isEmpty()) return ended;
         save(); // Before anyone hears about the new versions.
         for (Lease l : given) outside.send(l.worker(), new Message.Grant(l, now));
         Map<String, Integer> counts = new TreeMap<>();
@@ -374,6 +425,17 @@ final class Cluster {
 
     /** The worker with the most land next to it that still has room, so everyone's land stays in one piece. */
     private String pick(Region region, List<Worker> from, long share) {
+        if (aroundPlayers) {
+            // Whoever stood there may be with another worker already, and then doesn't have to move again. Someone close to it
+            // needs it too, or they'd get a border right next to them.
+            Map<String, Long> there = new HashMap<>();
+            for (Person p : people()) {
+                if (isIn(region, p)) there.merge(p.worker, 1_000L, Long::sum);
+                else if (Zones.around(p.x, p.z, KEEP, area).orElseThrow().overlaps(region)) there.merge(p.worker, 1L, Long::sum);
+            }
+            return from.stream().max(Comparator.comparingLong((Worker w) -> there.getOrDefault(w.name, 0L)).thenComparing(w -> w.load < ROOM)
+                    .thenComparing(w -> -w.stats.players().size()).thenComparing(w -> -land(w.name)).thenComparing(w -> w.name, Comparator.reverseOrder())).orElseThrow().name;
+        }
         List<Worker> room = from.stream().filter(w -> land(w.name) < share && w.load < ROOM).toList();
         if (room.isEmpty()) room = from.stream().filter(w -> land(w.name) < share).toList();
         return (room.isEmpty() ? from : room).stream().max(Comparator.<Worker>comparingLong(w -> touching(region, w.name))
@@ -384,18 +446,23 @@ final class Cluster {
     private void balance(long now) {
         List<Worker> able = able(now);
         // Land that's still loading somewhere shouldn't move on already.
-        if (able.isEmpty() || table.leases().stream().anyMatch(l -> !running.contains(l.version()))) return;
+        if (able.isEmpty() || !aroundPlayers && table.leases().stream().anyMatch(l -> !running.contains(l.version()))) return;
+        if (aroundPlayers) {
+            if (!empty(able, now) && !relieve(able, now) && !follow(able, now)) tidy(now);
+            return;
+        }
         if (!empty(able, now) && !relieve(able, now) && !follow(able, now) && !join(able, now)) spread(able, now);
     }
 
     private boolean empty(List<Worker> able, long now) {
         for (Worker w : workers.values()) {
-            if (!w.draining || count(w.name) == 0 || !able(w, now, true)) continue;
+            List<Lease> its = leases(w.name).stream().filter(l -> running.contains(l.version())).toList();
+            if (!w.draining || its.isEmpty() || !able(w, now, true)) continue;
             long share = Math.ceilDiv(table.leases().stream().mapToLong(l -> l.region().chunks()).sum(), able.size() * whole) * whole;
             // All to one worker at a time. The rest goes with the next change.
             Worker to = able.stream().min(Comparator.<Worker, Boolean>comparing(o -> o.load >= ROOM).thenComparing(o -> land(o.name))).orElseThrow();
-            List<Lease> moves = closest(leases(w.name), to.name, Math.max(1, share - land(to.name)));
-            if (moves.isEmpty()) moves = closest(leases(w.name), to.name, Long.MAX_VALUE).subList(0, 1);
+            List<Lease> moves = closest(its, to.name, Math.max(1, share - land(to.name)));
+            if (moves.isEmpty()) moves = closest(its, to.name, Long.MAX_VALUE).subList(0, 1);
             move(moves, to.name, null, now);
             return true;
         }
@@ -468,7 +535,9 @@ final class Cluster {
                 if (isSettled(l, now) || !costs.containsKey(l.version()) || players(l.region(), players) == 0) continue;
                 for (Worker to : able) {
                     if (has - counts.get(to.name) < uneven) continue;
-                    for (Relief r : follows(l, to, has, counts.get(to.name), players)) if (best == null || r.score < best.score) best = r;
+                    for (Relief r : follows(l, to, has, counts.get(to.name), players)) {
+                        if ((best == null || r.score < best.score) && (!aroundPlayers || takesEverything(r))) best = r;
+                    }
                 }
             }
             if (best == null || has - best.score < WORTH_FOLLOWING - 0.2) continue;
@@ -480,6 +549,18 @@ final class Cluster {
             return true;
         }
         return false;
+    }
+
+    /**
+     * Someone who's on their way somewhere has land ahead of them that isn't joined to the rest yet. If only the land
+     * they're on went to another worker, they'd change to that one, and a moment later back again.
+     */
+    private boolean takesEverything(Relief r) {
+        List<Region> others = leases(r.lease.worker()).stream().filter(l -> l != r.lease).map(Lease::region).toList();
+        return people().stream().filter(p -> isIn(r.moves, p)).allMatch(p -> {
+            Region needs = Zones.around(p.x, p.z, NEED, area).orElseThrow();
+            return others.stream().noneMatch(needs::overlaps);
+        });
     }
 
     /** With many players, a few more or less on one worker don't matter. */
@@ -554,16 +635,181 @@ final class Cluster {
         int side = settings.smallestSide();
         double total = c.total();
         for (int i = side; i <= r.sizeX() - side; i++) {
+            if (aroundPlayers && !Zones.isOnGrid(r.minX() + i, area.minX())) continue;
             List<Region> halves = r.splitAtX(r.minX() + i);
             double first = Cost.sum(c.fromWest(), 0, i);
             all.add(new Cut(halves.get(0), halves.get(1), first, total - first, Cost.sum(c.fromWest(), i - 2, i + 2)));
         }
         for (int i = side; i <= r.sizeZ() - side; i++) {
+            if (aroundPlayers && !Zones.isOnGrid(r.minZ() + i, area.minZ())) continue;
             List<Region> halves = r.splitAtZ(r.minZ() + i);
             double first = Cost.sum(c.fromNorth(), 0, i);
             all.add(new Cut(halves.get(0), halves.get(1), first, total - first, Cost.sum(c.fromNorth(), i - 2, i + 2)));
         }
         return all;
+    }
+
+    // ---- Land around players ----
+
+    private record Person(String worker, int x, int z) {}
+
+    /** Everyone in the world, with the worker they're on now. */
+    private List<Person> people() {
+        List<Person> all = new ArrayList<>();
+        for (Worker w : workers.values()) {
+            if (!w.connected || w.off || w.stats == null) continue;
+            for (Message.Online p : w.stats.players()) {
+                Person one = new Person(w.name, p.x() >> 4, p.z() >> 4);
+                if (isIn(area, one)) all.add(one);
+            }
+        }
+        return all;
+    }
+
+    private static boolean isIn(Region r, Person p) {
+        return p.x >= r.minX() && p.x <= r.maxX() && p.z >= r.minZ() && p.z <= r.maxZ();
+    }
+
+    /** Everyone by the worker whose land they're on, whoever they're connected to. Those on nobody's land aren't in it. */
+    private Map<String, List<Zones.Need<Person>>> needs(List<Person> people, int far) {
+        Map<String, List<Zones.Need<Person>>> all = new TreeMap<>();
+        for (Person p : people) {
+            for (Lease l : table.leases()) {
+                if (expired.contains(l.version()) || unsure.contains(l.version()) || !isIn(l.region(), p)) continue;
+                all.computeIfAbsent(nextWorker(l, p), w -> new ArrayList<>()).add(new Zones.Need<>(Zones.around(p.x, p.z, far, area).orElseThrow(), p));
+            }
+        }
+        return all;
+    }
+
+    /** Who runs the land under someone after the change that's planned now. What's ahead of them should be with the same worker. */
+    private String nextWorker(Lease l, Person p) {
+        if (change == null || !change.stops().contains(l)) return l.worker();
+        return change.starts().stream().filter(s -> isIn(s.region(), p)).map(Lease::worker).findFirst().orElse(l.worker());
+    }
+
+    /** Whoever comes close to land without a lease gets it before they're there. It goes to the worker they're on, if that has room. */
+    private boolean makeLand(long now) {
+        cooling.values().removeIf(until -> now >= until);
+        if (!lookAgain) return false;
+        List<Worker> able = able(now);
+        if (able.isEmpty()) return false;
+        lookAgain = !cooling.isEmpty(); // Something may have to wait for that.
+        List<Person> people = people();
+        Map<String, List<Zones.Need<Person>>> needs = needs(people, NEED);
+        for (String name : List.copyOf(needs.keySet())) if (able.stream().noneMatch(w -> w.name.equals(name))) needs.remove(name);
+        Set<Lease> fresh = new HashSet<>();
+        for (Person p : people) {
+            if (table.leases().stream().anyMatch(l -> isIn(l.region(), p))) continue;
+            // With friends who are close. Otherwise with the worker that has the fewest players, so everyone's spread out from the start.
+            String to = needs.entrySet().stream().filter(e -> e.getValue().stream().anyMatch(n -> isIn(n.square(), p))).map(Map.Entry::getKey).findFirst()
+                    .orElseGet(() -> able.stream().min(Comparator.comparing((Worker w) -> w.load >= ROOM).thenComparing(w -> needs.getOrDefault(w.name, List.of()).size())
+                            .thenComparing(w -> !w.name.equals(p.worker)).thenComparing(w -> w.load)).orElseThrow().name);
+            needs.computeIfAbsent(to, w -> new ArrayList<>()).add(new Zones.Need<>(Zones.around(p.x, p.z, NEED, area).orElseThrow(), p));
+        }
+        List<Lease> given = new ArrayList<>();
+        needs.forEach((worker, its) -> {
+            for (Zones.Group<Person> g : Zones.groups(its)) {
+                if (Zones.without(g.box(), taken()).isEmpty()) continue;
+                // As much as makes one rectangle with what's there already, so it can be joined.
+                Region all = g.box();
+                boolean first = true;
+                for (Lease l : leases(worker)) {
+                    if (g.members().stream().noneMatch(p -> isIn(l.region(), p))) continue;
+                    all = Zones.box(all, l.region());
+                    first = false;
+                }
+                for (Region r : Zones.without(all, taken())) given.add(table.grant(r, worker, now));
+                if (first) outside.log("Made a region for " + g.members().size() + (g.members().size() == 1 ? " player" : " players") + " on " + worker, false);
+            }
+        });
+        if (given.isEmpty()) return false;
+        save(); // Before anyone hears about the new versions.
+        for (Lease l : given) outside.send(l.worker(), new Message.Grant(l, now));
+        return true;
+    }
+
+    private List<Region> taken() {
+        List<Region> all = new ArrayList<>(table.leases().stream().map(Lease::region).toList());
+        all.addAll(cooling.keySet());
+        return all;
+    }
+
+    /** Joins what belongs together, gives up what nobody needs anymore, and hands over what only someone else needs. All in one change. */
+    private void tidy(long now) {
+        List<Lease> free = table.leases().stream().filter(l -> running.contains(l.version()) && !expired.contains(l.version()) && able(workers.get(l.worker()), now, true)).toList();
+        Map<String, List<Region>> boxes = new TreeMap<>();
+        Map<Region, List<Person>> members = new HashMap<>();
+        needs(people(), KEEP).forEach((worker, its) -> boxes.put(worker, Zones.groups(its).stream().map(g -> {
+            members.put(g.box(), g.members());
+            return g.box();
+        }).toList()));
+        List<Lease> stops = new ArrayList<>();
+        List<LeaseTable.Placement> starts = new ArrayList<>();
+        List<String> ended = new ArrayList<>();
+        for (Worker w : workers.values()) {
+            List<Region> mine = boxes.getOrDefault(w.name, List.of());
+            List<Lease> used = new ArrayList<>();
+            for (Lease l : free) {
+                if (!l.worker().equals(w.name)) continue;
+                if (mine.stream().anyMatch(b -> b.overlaps(l.region()))) {
+                    used.add(l);
+                    emptySince.remove(l.version());
+                    if (Zones.without(l.region(), mine).isEmpty()) unusedSince.remove(l.version());
+                    else unusedSince.putIfAbsent(l.version(), now);
+                    continue;
+                }
+                // Someone who's just changing to another worker isn't on anyone's list for a moment.
+                long since = emptySince.computeIfAbsent(l.version(), v -> now);
+                if (now - since < TRIM_AFTER) continue;
+                LeaseTable.Placement other = able(now).stream().filter(o -> o != w).flatMap(o -> boxes.getOrDefault(o.name, List.of()).stream()
+                                .flatMap(b -> b.overlap(l.region()).stream()).map(r -> new LeaseTable.Placement(r, o.name)))
+                        .max(Comparator.comparingLong(p -> p.region().chunks())).orElse(null);
+                if (other != null && fits(other.region(), List.of(l))) {
+                    stops.add(l);
+                    starts.add(other);
+                } else if (other == null && now - since >= END_AFTER) {
+                    stops.add(l);
+                    ended.add(name(l.region()));
+                }
+            }
+            List<Region> then = new ArrayList<>();
+            boolean ragged = false;
+            for (Region b : mine) {
+                List<Region> kept = Zones.join(used.stream().flatMap(l -> l.region().overlap(b).stream()).toList());
+                if (kept.size() > 1) {
+                    // Without what's only kept in case someone turns around, it's often one rectangle.
+                    List<Region> needed = Zones.groups(members.get(b).stream().map(p -> new Zones.Need<>(Zones.around(p.x, p.z, NEED, area).orElseThrow(), p)).toList())
+                            .stream().flatMap(g -> Zones.join(used.stream().flatMap(l -> l.region().overlap(g.box()).stream()).toList()).stream()).toList();
+                    if (needed.size() < kept.size()) {
+                        ragged = true;
+                        if (now - raggedSince.getOrDefault(w.name, now) >= TRIM_AFTER) kept = needed;
+                    }
+                }
+                then.addAll(kept);
+            }
+            if (ragged) raggedSince.putIfAbsent(w.name, now);
+            else raggedSince.remove(w.name);
+            List<Lease> changes = used.stream().filter(l -> !then.contains(l.region())).toList();
+            then.removeIf(r -> used.stream().anyMatch(l -> l.region().equals(r)));
+            boolean trims = changes.stream().anyMatch(l -> now - unusedSince.getOrDefault(l.version(), now) >= TRIM_AFTER);
+            if (changes.isEmpty() || then.size() >= changes.size() && !trims || !then.stream().allMatch(r -> fits(r, changes))) continue;
+            stops.addAll(changes);
+            for (Region r : then) starts.add(new LeaseTable.Placement(r, w.name));
+        }
+        if (stops.isEmpty()) return;
+        for (String name : ended) outside.log("Nobody is at " + name + " anymore, so it has no lease", false);
+        change = table.schedule(stops.stream().map(Lease::version).toList(), starts, now + LEAD, now, true);
+        List<Region> stay = starts.stream().map(LeaseTable.Placement::region).toList();
+        givenUp = stops.stream().flatMap(l -> Zones.without(l.region(), stay).stream().map(r -> new Lease(table.reserveVersion(), r, l.worker()))).toList();
+        story = "";
+        save();
+        for (String worker : change.workers()) outside.prepare(worker, change);
+    }
+
+    /** Too small ones are only allowed if they were like that before. */
+    private boolean fits(Region r, List<Lease> before) {
+        return Math.min(r.sizeX(), r.sizeZ()) >= settings.smallestSide() || before.stream().anyMatch(l -> l.region().equals(r));
     }
 
     /** Puts pieces together again once they're quiet. If they're on different workers, one of them gets all first. */
@@ -642,6 +888,7 @@ final class Cluster {
     /** Without a story it only says what moved. With one, the land also stays like that for a while. */
     private void schedule(List<Lease> stops, List<LeaseTable.Placement> starts, String story, long now) {
         change = table.schedule(stops.stream().map(Lease::version).toList(), starts, now + LEAD, now);
+        givenUp = List.of();
         this.story = story;
         this.settle = SETTLE;
         save();
@@ -659,7 +906,7 @@ final class Cluster {
     }
 
     private boolean isSettled(Lease l, long now) {
-        return now < settled.getOrDefault(l.version(), 0L);
+        return now < settled.getOrDefault(l.version(), 0L) || !running.contains(l.version());
     }
 
     /** What a region was cut into, or only itself. */
@@ -761,6 +1008,7 @@ final class Cluster {
     String join(String region) {
         Lease lease = lease(region).orElse(null);
         if (lease == null) return "There's no region " + region;
+        if (aroundPlayers) return "Regions around players join by themselves";
         Region whole = regions.stream().filter(r -> r.contains(lease.region())).findFirst().orElse(null);
         if (whole == null || pieces(whole).size() < 2) return region + " isn't cut";
         joinAnyway.add(whole);
@@ -861,6 +1109,8 @@ final class Cluster {
         for (Change c : table.committed()) {
             for (Lease l : c.stops()) leases.remove(l.version());
             for (Lease l : c.starts()) leases.put(l.version(), l);
+            // Nobody renews these, so after a restart they end by themselves.
+            if (c.equals(change)) for (Lease l : givenUp) leases.put(l.version(), l);
         }
         outside.save(new State(table.nextVersion(), numbers, leases.values().stream().sorted(Comparator.comparingLong(Lease::version)).toList()));
     }

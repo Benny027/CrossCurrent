@@ -55,7 +55,7 @@ final class Folders {
         update(Files.readAllBytes(ownJar()), folder.resolve("crosscurrent.jar"));
         boolean changed = key(key, folder);
         changed |= Settings.change(file, "=", Map.of("master", settings.master().toString(), "storage", settings.storage().toString(),
-                "players", settings.players().toString(), "gui", settings.gui().toString()));
+                "players", settings.players().toString(), "gui", settings.gui().toString(), "regions", settings.all().getProperty("regions")));
         return changed && !made;
     }
 

@@ -138,6 +138,16 @@ final class People {
         return here().stream().map(p -> new Message.Online(p.getUUID(), p.getGameProfile().name(), p.connection.latency(), p.getBlockX(), p.getBlockZ())).toList();
     }
 
+    /** Whether someone is where nobody runs the land. */
+    boolean someoneNeedsLand() {
+        for (ServerPlayer p : level.players()) {
+            if (waiting.contains(p.getUUID()) || gone.contains(p.getUUID()) || !land.exists(p.getBlockX(), p.getBlockZ())) continue;
+            ChunkPos at = new ChunkPos(Dimension.OVERWORLD, p.chunkPosition().x(), p.chunkPosition().z());
+            if (land.leaseOf(at) == null && land.ownerOf(at) == null) return true;
+        }
+        return false;
+    }
+
     // ---- Loading and saving ----
 
     private Optional<CompoundTag> load(UUID id) {

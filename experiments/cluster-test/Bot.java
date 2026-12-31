@@ -207,9 +207,12 @@ final class Bot implements AutoCloseable {
     }
 
     /** Flies there in a straight line, 10 blocks a second, and waits until it's there. */
-    void fly(double x, double y, double z) throws InterruptedException {
-        synchronized (this) { toX = x; toY = y; toZ = z; speed = 0.5; }
-        while (speed > 0 && !failed) Thread.sleep(20);
+    void fly(double x, double y, double z) throws InterruptedException { fly(x, y, z, 0.5); }
+
+    /** The speed is in blocks for each tick. */
+    void fly(double x, double y, double z, double speed) throws InterruptedException {
+        synchronized (this) { toX = x; toY = y; toZ = z; this.speed = speed; }
+        while (this.speed > 0 && !failed) Thread.sleep(20);
     }
 
     synchronized void say(String message) throws IOException {

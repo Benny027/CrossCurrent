@@ -206,6 +206,7 @@ final class MapView extends JPanel {
         list(g, owners);
         if (under != null) details(g, under);
         if (!connected) message(g, "No connection to the master. This is how it was before.");
+        else if (leases.boxes().isEmpty() && leases.players().isEmpty()) message(g, "Nobody is playing, so no land has a lease");
         g.dispose();
     }
 

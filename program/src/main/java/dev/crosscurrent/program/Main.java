@@ -108,7 +108,7 @@ public final class Main {
         Master master = null;
         if (parts.contains("master")) {
             try {
-                master = new Master(Path.of("master.state"), settings.area(), Master.cut(settings.area(), settings.regionX(), settings.regionZ()),
+                master = new Master(Path.of("master.state"), settings.area(), settings.regions(),
                         settings.master(), settings.gui(), key);
             } catch (BindException e) {
                 throw taken("master or gui", settings.master().port() + " or " + settings.gui().port());
