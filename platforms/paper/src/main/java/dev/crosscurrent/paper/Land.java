@@ -325,8 +325,16 @@ final class Land {
     DataInputStream read(ChunkPos pos) throws IOException {
         Region a = area;
         if (a != null && !a.contains(pos)) return Hooks.nothing(pos, level.getMinSectionY());
+        // Paper finishes loading everything before it turns off. None of that is used or saved.
+        if (store.isClosed()) return Hooks.nothing(pos, level.getMinSectionY());
         Lease lease = leaseOf(pos);
-        Message.Loaded data = store.loadNow(Message.Kind.BLOCKS, pos);
+        Message.Loaded data;
+        try {
+            data = store.loadNow(Message.Kind.BLOCKS, pos);
+        } catch (IOException e) {
+            if (store.isClosed()) return Hooks.nothing(pos, level.getMinSectionY());
+            throw e;
+        }
         reads.put(pos, new Read(lease == null ? 0 : lease.version(), checksum(data.data()), !data.found()));
         if (data.found()) return Store.open(data.compression(), data.data());
         // The owner makes new land. Everyone else has to wait until it's saved.
@@ -686,8 +694,11 @@ final class Land {
 
     private void ticket(long key) {
         ChunkPos pos = pos(key);
-        if (watchers.get(key).containsValue(true)) level.getWorld().addPluginChunkTicket(pos.x(), pos.z(), worker.plugin());
-        else level.getWorld().removePluginChunkTicket(pos.x(), pos.z(), worker.plugin());
+        var tickets = level.getChunkSource().chunkMap.getDistanceManager().ticketStorage;
+        var at = new net.minecraft.world.level.ChunkPos(pos.x(), pos.z());
+        // Not World.addPluginChunkTicket(), because the whole server stands still there until the chunk has come.
+        if (watchers.get(key).containsValue(true)) tickets.addPluginRegionTicket(at, worker.plugin());
+        else tickets.removePluginRegionTicket(at, worker.plugin());
     }
 
     void peerJoined(String name) {

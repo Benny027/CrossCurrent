@@ -50,4 +50,23 @@ class HeldLeasesTest {
         assertFalse(a.running(1_000 + LeaseSettings.DEFAULT.margin()).isEmpty());
         assertEquals(Set.of(), a.follows(3));
     }
+
+    /** It stops its old land earlier and starts new land later, but its own land never stands still. */
+    @Test
+    void whoDoesntKnowTheTimeWellStaysAwayLonger() {
+        List<Region> halves = ALL.splitAtX(8);
+        a.granted(new Lease(1, ALL, "a"), 0);
+        Lease stays = new Lease(2, halves.get(0), "a");
+        Change cut = new Change(4, List.of(new Lease(1, ALL, "a")), List.of(stays, new Lease(3, halves.get(1), "b")), 1_000);
+        assertTrue(a.prepare(cut, 500, 80));
+        a.committed(cut, 80);
+        assertEquals(List.of(new Lease(1, ALL, "a")), a.running(919));
+        assertEquals(List.of(stays), a.running(920));
+
+        HeldLeases b = new HeldLeases("b", LeaseSettings.DEFAULT);
+        assertTrue(b.prepare(cut, 500, 80));
+        b.committed(cut, 80);
+        assertEquals(List.of(), b.running(1_179));
+        assertEquals(1, b.running(1_180).size());
+    }
 }

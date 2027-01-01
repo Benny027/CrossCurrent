@@ -102,7 +102,7 @@ public final class Master implements Closeable {
                 Machine m = machines.get(worker);
                 if (m == null || m.link == null) return; // It's cancelled when it's due.
                 m.link.ask(new Message.Prepare(change)).whenComplete((answer, error) -> thread.execute(() -> guard(() ->
-                        cluster.ready(change.id(), worker, answer instanceof Message.Ready r && r.ok(), now()))));
+                        cluster.ready(change.id(), worker, answer instanceof Message.Ready r && r.ok(), answer instanceof Message.Ready r ? r.why() : "it didn't answer", now()))));
             }
 
             @Override
@@ -165,6 +165,7 @@ public final class Master implements Closeable {
 
         @Override
         public CompletableFuture<? extends Message> asked(Link link, Message question) {
+            if (question instanceof Message.AskTime) return CompletableFuture.completedFuture(new Message.Time(now())); // Right away, without waiting for anything else.
             if (question instanceof Message.AskLeases) return CompletableFuture.supplyAsync(Master.this::leases, thread);
             if (!(question instanceof Message.Renew r)) return Link.Handler.super.asked(link, question);
             return CompletableFuture.supplyAsync(() -> {

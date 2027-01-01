@@ -154,7 +154,7 @@ class ClusterTest {
                 f.in.send(() -> {
                     boolean ok = f.held.prepare(c, now);
                     if (ok) f.planned.put(c.id(), c);
-                    f.out.send(() -> { if (run == masterRun) master.ready(c.id(), worker, ok, now); });
+                    f.out.send(() -> { if (run == masterRun) master.ready(c.id(), worker, ok, "", now); });
                 });
             }
             @Override public void map(Message.RoutingMap m) { map = m; }

@@ -21,6 +21,8 @@ public final class HeldLeases {
         long expiresAt;
         /** The newest change that ends this lease, or null. */
         Change ending;
+        /** When that is. A bit before the change is due if this worker doesn't know the time well. */
+        long endsAt;
         /** This worker's own leases that it goes on from, if they had all of its chunks. */
         Set<Long> follows = Set.of();
 
@@ -31,7 +33,7 @@ public final class HeldLeases {
         }
 
         boolean stopped(long now) {
-            return now >= expiresAt || ending != null && now >= ending.executeAt();
+            return now >= expiresAt || ending != null && now >= endsAt;
         }
 
         boolean runs(long now) {
@@ -73,18 +75,33 @@ public final class HeldLeases {
      * everything is saved or loaded.
      */
     public boolean prepare(Change change, long now) {
-        if (now >= change.executeAt()) return false;
+        return prepare(change, now, 0);
+    }
+
+    /** With an inexact clock, the old leases stop earlier by this much extra. See SharedClock.extraAt(). */
+    public boolean prepare(Change change, long now, long extra) {
+        long endsAt = change.executeAt() - extra;
+        if (now >= endsAt) return false;
         List<Lease> mine = change.stops().stream().filter(l -> l.worker().equals(worker)).toList();
         for (Lease lease : mine) {
             Held h = held.get(lease.version());
             if (h == null || h.stopped(now) || h.ending != null && h.ending.id() > change.id()) return false;
         }
-        for (Lease lease : mine) held.get(lease.version()).ending = change;
+        for (Lease lease : mine) {
+            Held h = held.get(lease.version());
+            h.ending = change;
+            h.endsAt = endsAt;
+        }
         return true;
     }
 
     /** Everyone was ready, so the new leases start when the change is due. */
     public void committed(Change change) {
+        committed(change, 0);
+    }
+
+    /** With an inexact clock, land from other workers starts later by this much extra. */
+    public void committed(Change change, long extra) {
         for (Lease lease : change.starts()) {
             if (!lease.worker().equals(worker)) continue;
             // Chunks this worker already runs can go on right away. Others wait until their old owner has surely stopped.
@@ -92,8 +109,10 @@ public final class HeldLeases {
             List<Region> others = List.of(lease.region());
             for (Lease old : mine) others = others.stream().flatMap(r -> r.without(old.region()).stream()).toList();
             boolean alreadyMine = others.isEmpty();
-            long startAt = change.executeAt() + (alreadyMine ? 0 : settings.margin());
-            Held h = new Held(lease, startAt, change.executeAt() + settings.duration());
+            // Its own land goes on exactly when the old lease ends, or it would stand still in between.
+            long startAt = alreadyMine ? mine.stream().map(old -> held.get(old.version())).filter(h -> h != null && h.ending != null && h.ending.id() == change.id())
+                    .mapToLong(h -> h.endsAt).max().orElse(change.executeAt()) : change.executeAt() + settings.margin() + extra;
+            Held h = new Held(lease, startAt, change.executeAt() + settings.duration() - extra);
             if (alreadyMine) h.follows = mine.stream().map(Lease::version).collect(Collectors.toUnmodifiableSet());
             held.putIfAbsent(lease.version(), h);
         }
@@ -129,6 +148,7 @@ public final class HeldLeases {
             Held h = held.get(version);
             Held moved = new Held(h.lease, h.startAt - millis, h.expiresAt - millis);
             moved.ending = h.ending;
+            moved.endsAt = h.endsAt;
             moved.follows = h.follows;
             held.put(version, moved);
         }

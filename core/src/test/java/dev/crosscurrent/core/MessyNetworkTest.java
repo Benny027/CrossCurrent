@@ -28,9 +28,12 @@ class MessyNetworkTest {
         final String name;
         final HeldLeases leases;
         final long clockOff;
+        /** What it knows about that: its clock isn't further off than 45 ms and this. */
+        final long extra;
         long frozenUntil;
 
-        Worker(String name, long clockOff) {
+        Worker(String name, long clockOff, long extra) {
+            this.extra = extra;
             this.name = name;
             this.leases = new HeldLeases(name, SETTINGS);
             this.clockOff = clockOff;
@@ -45,6 +48,8 @@ class MessyNetworkTest {
     private long now;
     private long sent;
     private boolean calm;
+    /** Whether some workers have connections that are too slow to know the time well. */
+    private boolean slow;
     private int executed;
     private int cancelled;
     private int expired;
@@ -54,8 +59,9 @@ class MessyNetworkTest {
         int allExecuted = 0;
         int allCancelled = 0;
         int allExpired = 0;
-        for (int seed = 0; seed < 60; seed++) {
+        for (int seed = 0; seed < 120; seed++) {
             MessyNetworkTest cluster = new MessyNetworkTest();
+            cluster.slow = seed % 2 == 1;
             cluster.run(seed);
             allExecuted += cluster.executed;
             allCancelled += cluster.cancelled;
@@ -69,8 +75,11 @@ class MessyNetworkTest {
     private void run(int seed) {
         random = new Random(seed);
         table = new LeaseTable(SETTINGS, 1);
-        // The clocks are at most 90 ms apart, which is less than the margin of 100.
-        for (int i = 0; i < WORKERS; i++) workers.add(new Worker("worker-" + i, random.nextInt(91) - 45));
+        // The clocks are at most 90 ms apart, which is less than the margin of 100. Slow workers can be further off, but know it.
+        for (int i = 0; i < WORKERS; i++) {
+            long extra = slow && i % 2 == 0 ? random.nextInt(301) : 0;
+            workers.add(new Worker("worker-" + i, (random.nextBoolean() ? 1 : -1) * (extra == 0 ? random.nextInt(46) : 45 + extra), extra));
+        }
         grant(table.grant(WORLD, workers.get(0).name, 0));
 
         for (now = STEP; now < 180_000; now += STEP) {
@@ -145,14 +154,14 @@ class MessyNetworkTest {
         }
         for (String name : change.workers()) {
             toWorker(name, w -> {
-                if (w.leases.prepare(change, now + w.clockOff)) toMaster(() -> confirm(change, w));
+                if (w.leases.prepare(change, now + w.clockOff, w.extra)) toMaster(() -> confirm(change, w));
             });
         }
     }
 
     private void confirm(Change change, Worker from) {
         table.confirm(change.id(), from.name, now).ifPresent(done -> {
-            for (String name : done.workers()) toWorker(name, w -> w.leases.committed(done));
+            for (String name : done.workers()) toWorker(name, w -> w.leases.committed(done, w.extra));
         });
     }
 
@@ -161,13 +170,13 @@ class MessyNetworkTest {
         List<Long> versions = w.leases.toRenew(askedAt);
         toMaster(() -> {
             Set<Long> renewed = table.renew(w.name, versions, now);
-            toWorker(w.name, again -> again.leases.renewed(renewed, askedAt));
+            toWorker(w.name, again -> again.leases.renewed(renewed, askedAt - w.extra));
         });
     }
 
     private void grant(Lease lease) {
         long grantedAt = now;
-        toWorker(lease.worker(), w -> w.leases.granted(lease, grantedAt));
+        toWorker(lease.worker(), w -> w.leases.granted(lease, grantedAt - w.extra));
     }
 
     private void toWorker(String name, java.util.function.Consumer<Worker> action) {

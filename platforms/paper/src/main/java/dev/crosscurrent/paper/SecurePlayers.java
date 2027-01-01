@@ -3,6 +3,7 @@ package dev.crosscurrent.paper;
 import dev.crosscurrent.secure.Address;
 import dev.crosscurrent.secure.ClusterKey;
 import dev.crosscurrent.secure.Handshake;
+import dev.crosscurrent.secure.Packer;
 import dev.crosscurrent.secure.Refusals;
 import dev.crosscurrent.secure.Sealer;
 import dev.crosscurrent.secure.SecureConnection;
@@ -44,6 +45,7 @@ final class SecurePlayers {
         private final Seal seal;
         /** Null until the handshake is done. */
         private Sealer sealer;
+        private final Packer packer = new Packer(false);
 
         Open(Seal seal) {
             this.seal = seal;
@@ -66,13 +68,15 @@ final class SecurePlayers {
                 context.writeAndFlush(Unpooled.wrappedBuffer(handshake.write()));
                 sealer = handshake.receiving();
                 seal.sealer = handshake.sending();
+                boolean here = from.getAddress().isLoopbackAddress() || context.channel().localAddress() instanceof InetSocketAddress me && from.getAddress().equals(me.getAddress());
+                seal.packer = new Packer(!here);
                 return;
             }
             if (in.readableBytes() < 2) return;
             int length = in.getUnsignedShort(in.readerIndex());
             if (in.readableBytes() < 2 + length) return;
             in.skipBytes(2);
-            byte[] open = sealer.open(take(in, length), 0, length);
+            byte[] open = packer.unpack(sealer.open(take(in, length), 0, length));
             if (open.length > 0) out.add(Unpooled.wrappedBuffer(open));
         }
 
@@ -95,13 +99,15 @@ final class SecurePlayers {
 
     private static final class Seal extends MessageToByteEncoder<ByteBuf> {
         private Sealer sealer;
+        private Packer packer;
 
         @Override
         protected void encode(ChannelHandlerContext context, ByteBuf message, ByteBuf out) throws GeneralSecurityException {
             byte[] data = new byte[message.readableBytes()];
             message.readBytes(data);
-            for (int at = 0; at < data.length; at += Sealer.BIGGEST) {
-                byte[] sealed = sealer.seal(data, at, Math.min(Sealer.BIGGEST, data.length - at));
+            for (int at = 0; at < data.length; at += Packer.BIGGEST) {
+                byte[] packed = packer.pack(data, at, Math.min(Packer.BIGGEST, data.length - at));
+                byte[] sealed = sealer.seal(packed, 0, packed.length);
                 out.writeShort(sealed.length).writeBytes(sealed);
             }
         }

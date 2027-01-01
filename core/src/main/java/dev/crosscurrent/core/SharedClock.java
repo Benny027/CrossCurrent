@@ -12,6 +12,8 @@ public final class SharedClock {
     private static final double DRIFT = 0.0005;
     /** With this on both sides, and up to a tick until a server notices, two owners still never overlap: see LeaseSettings. */
     public static final long MOST_ERROR = 25;
+    /** With more than this on top of it, land would stand still for too long when it moves. */
+    public static final long MOST_EXTRA = 300;
     /** Going back a bit is hidden by standing still. */
     private static final long SMALL_STEP = 100;
 
@@ -46,9 +48,23 @@ public final class SharedClock {
         return known;
     }
 
-    /** Whether it's exact enough to take over land at an agreed time. */
+    /** Whether it's exact enough to take over land at an agreed time without any extra waiting. */
     public boolean isExact(long here) {
         return known && errorAt(here) <= MOST_ERROR;
+    }
+
+    /**
+     * How much longer than usual this machine has to stay away from land that changes its owner, because it doesn't
+     * know the time better. It stops this much earlier and starts this much later, so two owners still never overlap.
+     */
+    public long extraAt(long here) {
+        long ahead = last == Long.MIN_VALUE ? 0 : Math.max(0, last - at(here));
+        return Math.max(0, errorAt(here) + ahead - MOST_ERROR);
+    }
+
+    /** Whether it's good enough to take part when land changes its owner. */
+    public boolean isGoodEnough(long here) {
+        return known && extraAt(here) <= MOST_EXTRA;
     }
 
     /** How wrong it can be at most. */

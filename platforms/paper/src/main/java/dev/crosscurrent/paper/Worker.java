@@ -79,6 +79,10 @@ final class Worker implements Link.Handler {
     private long lastRenew;
     /** The master makes land where players are, so it hears about someone without any right away. */
     private static final long SOON = 200;
+    /** While the clock may be further off than this, in milliseconds, it asks the master for the time all the time. */
+    private static final long GOOD_CLOCK = 12;
+    private static final int ASK_TIME_TICKS = 4;
+    private boolean askingTime;
     private volatile boolean closed;
 
     Worker(JavaPlugin plugin, WorkerSettings settings, ClusterKey key) {
@@ -119,6 +123,7 @@ final class Worker implements Link.Handler {
         people.saveEveryone();
         land.close();
         closed = true;
+        store.close();
         connections.forEach(Worker::quietly);
         connecting.values().forEach(Worker::quietly);
         peers.values().forEach(Link::close);
@@ -178,6 +183,8 @@ final class Worker implements Link.Handler {
     }
 
     private void runTasks() {
+        // While the server turns off, it runs them right where they came from, in the middle of the last save.
+        if (!isMain()) return;
         for (Runnable task = tasks.poll(); task != null; task = tasks.poll()) safely(task);
     }
 
@@ -237,6 +244,7 @@ final class Worker implements Link.Handler {
         safely(mobs::tickEnd);
         safely(people::tickEnd);
         if (here() - lastRenew >= SOON && people.someoneNeedsLand()) safely(this::renew);
+        if (tick % ASK_TIME_TICKS == 0) safely(this::askTime);
         if (here() - lastSecond < 1_000) return;
         lastSecond = here();
         safely(this::renew);
@@ -259,17 +267,38 @@ final class Worker implements Link.Handler {
     }
 
     private void renewed(Message.Renewed answer, long asked, long answered) {
+        measured(asked, answered, answer.now());
+        held.renewed(answer.versions(), clock.at(asked) - clock.extraAt(answered));
+    }
+
+    /**
+     * On Wi-Fi most answers take too long to say the time exactly, but not all of them. The clock keeps the best one, so
+     * asking often is what helps. Renewing is no good for that: it's big, and has to wait for the master.
+     */
+    private void askTime() {
+        if (master == null || held == null || askingTime || clock.isKnown() && clock.errorAt(here()) <= GOOD_CLOCK) return;
+        askingTime = true;
+        long asked = here();
+        master.ask(new Message.AskTime()).whenComplete((answer, error) -> {
+            long answered = here();
+            main(() -> {
+                askingTime = false;
+                if (answer instanceof Message.Time t) measured(asked, answered, t.now());
+            });
+        });
+    }
+
+    private void measured(long asked, long answered, long masterTime) {
         boolean first = !clock.isKnown();
-        long back = clock.measured(asked, answered, answer.now());
+        long back = clock.measured(asked, answered, masterTime);
         if (back > 0) held.clockWentBack(back);
-        held.renewed(answer.versions(), clock.at(asked));
         if (first) checkOwnClock(answered);
         boolean exact = clock.isExact(answered);
         if (exact == clockWasExact) return;
         clockWasExact = exact;
         if (exact) log("The connection to the master is fast enough again");
-        else plugin.getLogger().warning("The master takes too long to answer to keep the clocks together (up to " + clock.errorAt(answered)
-                + " ms off). This worker can't get new land until that's better. Everything it has goes on");
+        else plugin.getLogger().warning("The connection to the master is slow (its time could be " + clock.errorAt(answered)
+                + " ms off here). Land stands still a bit longer when it moves to or from this worker until that's better");
     }
 
     /** Only for whoever reads the logs. */
@@ -354,10 +383,10 @@ final class Worker implements Link.Handler {
         String from = link.other().name();
         switch (message) {
             case Message.Welcome w -> welcome(w);
-            case Message.Grant g -> held.granted(g.lease(), g.grantedAt());
+            case Message.Grant g -> held.granted(g.lease(), g.grantedAt() - clock.extraAt(here()));
             case Message.Commit c -> {
                 Change change = planned.remove(c.change());
-                if (change != null) held.committed(change);
+                if (change != null) held.committed(change, clock.extraAt(here()));
             }
             case Message.Cancel c -> {
                 planned.remove(c.change());
@@ -396,9 +425,12 @@ final class Worker implements Link.Handler {
             try {
                 CompletableFuture<? extends Message> later = switch (question) {
                     case Message.Prepare p -> {
-                        boolean ok = held != null && clock.isExact(here()) && held.prepare(p.change(), clock.now(here()));
+                        String why = held == null ? "it's still joining"
+                                : !clock.isGoodEnough(here()) ? "its connection to the master is too slow to know the time exactly (" + (clock.isKnown() ? "up to " + clock.errorAt(here()) + " ms off" : "no answer yet") + ")"
+                                : !held.prepare(p.change(), clock.now(here()), clock.extraAt(here())) ? "it doesn't have that land anymore, or heard about it too late" : "";
+                        boolean ok = why.isEmpty();
                         if (ok) planned.put(p.change().id(), p.change());
-                        yield CompletableFuture.completedFuture(new Message.Ready(p.change().id(), ok));
+                        yield CompletableFuture.completedFuture(new Message.Ready(p.change().id(), ok, why));
                     }
                     case Message.Watch w -> land.watch(link.other().name(), w);
                     case Message.TakeEntity t -> mobs.take(t);

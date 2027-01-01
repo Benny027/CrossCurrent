@@ -32,6 +32,38 @@ class SharedClockTest {
         for (int i = 0; i < 100; i++) clock.measured(i * 1_000, i * 1_000 + 80, 5_000_040 + i * 1_000);
         assertTrue(clock.isKnown());
         assertFalse(clock.isExact(99_080));
+        assertTrue(clock.isGoodEnough(99_080)); // But land can move, with a bit more waiting.
+        assertEquals(41 - 25, clock.extraAt(99_080), 2);
+    }
+
+    /** The clock stands still instead of going back, and then it's ahead for a moment. */
+    @Test
+    void beingAheadCountsToo() {
+        clock.measured(0, 300, 5_000_000);
+        long before = clock.now(300);
+        clock.measured(301, 303, 5_000_100);
+        assertEquals(before, clock.now(303));
+        assertEquals(before - 5_000_101 + 2 - 25, clock.extraAt(303), 1);
+    }
+
+    /** Like real Wi-Fi: usually fine, but one in four messages is held up. Asking five times a second is what makes it work. */
+    @Test
+    void wifiIsExactEnoughIfItAsksOften() {
+        Random random = new Random(3);
+        long exact = 0, all = 0;
+        for (double real = 0, next = 0; real < 600_000; real = next) {
+            double there = wifi(random), back = wifi(random);
+            clock.measured((long) real, (long) (real + there + back), 5_000_000 + (long) (real + there));
+            next = real + Math.max(200, there + back);
+            if (real < 5_000) continue;
+            all++;
+            if (clock.isExact((long) next)) exact++;
+        }
+        assertTrue(exact > all * 0.999, exact + " of " + all);
+    }
+
+    private static double wifi(Random random) {
+        return random.nextDouble(5, 25) + (random.nextInt(4) == 0 ? random.nextDouble(40, 200) : 0);
     }
 
     @Test

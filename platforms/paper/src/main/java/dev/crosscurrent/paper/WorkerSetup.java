@@ -104,7 +104,7 @@ public final class WorkerSetup implements PluginBootstrap {
                 // Someone who crosses a border needs all the chunks at once.
                 "chunk-loading-basic.player-max-chunk-generate-rate", -1.0, "chunk-loading-basic.player-max-chunk-load-rate", -1.0,
                 "chunk-loading-basic.player-max-chunk-send-rate", -1.0,
-                "chunk-system.io-threads", 4), changed); // They wait for the storage most of the time.
+                "chunk-system.io-threads", Hooks.AT_ONCE), changed); // They wait for the storage most of the time.
         if (!changed.isEmpty()) context.getLogger().info("Set this server up as a worker in {}", String.join(", ", changed));
     }
 

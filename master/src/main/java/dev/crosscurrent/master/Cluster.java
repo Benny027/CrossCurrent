@@ -292,9 +292,10 @@ final class Cluster {
         }
     }
 
-    void ready(long id, String worker, boolean ok, long now) {
+    /** Why is only for the log, if it isn't ok. */
+    void ready(long id, String worker, boolean ok, String why, long now) {
         if (!ok) {
-            outside.log(worker + " wasn't ready to move land", true);
+            outside.log(worker + " wasn't ready to move land" + (why.isEmpty() ? "" : ": " + why), true);
             cancel(id, now);
             // It could be like that for a while, for example if its connection is slow.
             restUntil = Math.max(restUntil, now + REST * Math.min(++failedMoves, MOST_FAILED));

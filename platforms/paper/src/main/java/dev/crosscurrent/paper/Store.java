@@ -25,11 +25,21 @@ final class Store {
     private record Key(Message.Kind kind, ChunkPos chunk) {}
 
     private volatile Link link;
+    private volatile boolean closed;
     /** Saves that are still on their way. Reading the same chunk has to wait for them. */
     private final Map<Key, CompletableFuture<Boolean>> saving = new ConcurrentHashMap<>();
 
     void connected(Link link) {
         this.link = link;
+    }
+
+    /** Everything is saved and nothing more is loaded, so nobody has to wait for chunks anymore. */
+    void close() {
+        closed = true;
+    }
+
+    boolean isClosed() {
+        return closed;
     }
 
     boolean isConnected() {
@@ -86,7 +96,7 @@ final class Store {
                 Thread.currentThread().interrupt();
                 throw new IOException(e);
             } catch (Exception e) {
-                if (tries >= 100) throw new IOException("Can't load " + chunk + " from storage", e);
+                if (closed || tries >= 100) throw new IOException("Can't load " + chunk + " from storage", e);
                 try {
                     Thread.sleep(200);
                 } catch (InterruptedException stop) {

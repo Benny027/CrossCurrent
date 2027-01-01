@@ -19,7 +19,7 @@ It works, on one computer or in a home network. [`crosscurrent.jar`](../../progr
 | `Mobs` | Mobs, items and other entities. Each runs on one worker, and the others show a copy |
 | `People` | Players: their data, and moving them to another worker |
 | `Rules` | What nobody may do where, for example open a chest on another worker's land |
-| `SecurePlayers` | Only lets gateways with the cluster key in, and encrypts what they say |
+| `SecurePlayers` | Only lets gateways with the cluster key in, encrypts what they say, and compresses it if they're on another computer |
 | `Store` | The storage, as this worker sees it |
 | `Hooks` | Everything that changes Paper's insides |
 | `LandChunk`, `Section`, `WorkerPlugin` | A chunk, 16 x 16 x 16 blocks that notice every change, and the plugin itself |

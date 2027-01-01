@@ -19,7 +19,8 @@ import java.security.GeneralSecurityException;
 public final class SecureConnection implements Closeable {
     /** What a connection can be for. Both sides have to mean the same. */
     public static final String MACHINES = "machines";
-    public static final String PLAYERS = "players";
+    /** What's sent on it is packed, see Packer. The number is there so that versions from before that are refused. */
+    public static final String PLAYERS = "players 2";
     public static final String GUI = "gui";
     /**
      * For connections that there's one of for every player. By default each can use many megabytes of the computer's
@@ -50,10 +51,14 @@ public final class SecureConnection implements Closeable {
         OutputStream to = socket.getOutputStream();
         Handshake handshake = new Handshake(initiator, key, use);
         if (initiator) to.write(handshake.write());
-        handshake.read(from.readNBytes(Handshake.MESSAGE));
+        byte[] other = from.readNBytes(Handshake.MESSAGE);
+        // Programs that only look whether a port is open do that. It says nothing about their key.
+        if (!initiator && other.length < Handshake.MESSAGE) throw new EOFException("hung up before it said who it is");
+        handshake.read(other);
         if (!initiator) to.write(handshake.write());
-        in = new In(from, handshake.receiving());
-        out = new Out(to, handshake.sending());
+        boolean packed = use.equals(PLAYERS);
+        in = new In(from, handshake.receiving(), packed ? new Packer(false) : null);
+        out = new Out(to, handshake.sending(), packed ? new Packer(!isHere()) : null);
         socket.setSoTimeout(0);
     }
 
@@ -125,15 +130,18 @@ public final class SecureConnection implements Closeable {
     private static final class In extends InputStream {
         private final InputStream from;
         private final Sealer sealer;
+        /** Or null. */
+        private final Packer packer;
         /** What arrived already. Asking the network for every small message would take longer than opening it. */
         private final byte[] arrived = new byte[2 + 0xffff];
         private int start;
         private int end;
         private ByteBuffer open = ByteBuffer.allocate(0);
 
-        In(InputStream from, Sealer sealer) {
+        In(InputStream from, Sealer sealer, Packer packer) {
             this.from = from;
             this.sealer = sealer;
+            this.packer = packer;
         }
 
         @Override
@@ -181,7 +189,8 @@ public final class SecureConnection implements Closeable {
                 }
                 int length = nextLength();
                 try {
-                    open = ByteBuffer.wrap(sealer.open(arrived, start + 2, length));
+                    byte[] data = sealer.open(arrived, start + 2, length);
+                    open = ByteBuffer.wrap(packer == null ? data : packer.unpack(data));
                 } catch (GeneralSecurityException e) {
                     throw new IOException("sent something that was changed on the way");
                 }
@@ -194,10 +203,13 @@ public final class SecureConnection implements Closeable {
     private static final class Out extends OutputStream {
         private final OutputStream to;
         private final Sealer sealer;
+        /** Or null. */
+        private final Packer packer;
 
-        Out(OutputStream to, Sealer sealer) {
+        Out(OutputStream to, Sealer sealer, Packer packer) {
             this.to = to;
             this.sealer = sealer;
+            this.packer = packer;
         }
 
         @Override
@@ -207,10 +219,17 @@ public final class SecureConnection implements Closeable {
 
         @Override
         public void write(byte[] data, int from, int length) throws IOException {
-            for (int at = 0; at < length; at += Sealer.BIGGEST) {
+            int most = packer == null ? Sealer.BIGGEST : Packer.BIGGEST;
+            for (int at = 0; at < length; at += most) {
+                int count = Math.min(most, length - at);
                 byte[] sealed;
                 try {
-                    sealed = sealer.seal(data, from + at, Math.min(Sealer.BIGGEST, length - at));
+                    if (packer == null) {
+                        sealed = sealer.seal(data, from + at, count);
+                    } else {
+                        byte[] packed = packer.pack(data, from + at, count);
+                        sealed = sealer.seal(packed, 0, packed.length);
+                    }
                 } catch (GeneralSecurityException e) {
                     throw new IOException(e);
                 }

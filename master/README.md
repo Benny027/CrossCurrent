@@ -27,7 +27,8 @@ The [lease map](../map) asks `Master` who runs what, on the same connection the 
 - **Watches for crashes.** When a worker hasn't answered for 10 seconds, its land goes to the others as soon as its
   time is over, if someone is there, so two workers never run the same land.
 - **Is the clock for everyone.** Workers follow its time, so it doesn't matter if the clock of a computer is wrong. A
-  worker whose connection is too slow to tell the time exactly gets no new land.
+  worker whose connection is too slow to tell the time exactly stops old land a bit earlier and starts new land a bit
+  later. Only if it could be more than 325 ms off, land doesn't move to or from it.
 - **Lets every worker in only once.** A second one with the same name on another computer is refused.
 - **Follows the players.** Workers say how many milliseconds each region takes in every tick, and where in it. A worker
   that needs more than 30 of the 50 for 10 seconds gives something away: a whole region if that helps most, otherwise a

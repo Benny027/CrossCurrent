@@ -172,7 +172,8 @@ chunks are in its RAM, and every save goes to the shared chunk journal.
 - **Safety margin:** the worker giving up chunks stops exactly at the
   scheduled time, and the worker taking them starts slightly after (for
   example 100 ms later), so even with small clock differences they never
-  both run the same chunks.
+  both run the same chunks. A machine that knows the time less exactly, for
+  example on Wi-Fi, stops earlier and starts later by that much.
 - **Cancel if not ready:** if any affected worker reports it isn't ready or
   doesn't confirm in time, the master cancels the whole change and tries
   again later. Workers never switch on their own.

@@ -47,6 +47,9 @@ import net.minecraft.world.ticks.LevelTicks;
  * can break. Each hook replaces one of Paper's objects with one that asks Land first.
  */
 final class Hooks {
+    /** How many chunks are read from the storage at once. */
+    static final int AT_ONCE = 32;
+
     private Hooks() {}
 
     static void install(ServerLevel level, Land land, Path folder) throws IOException, ReflectiveOperationException {
@@ -102,25 +105,35 @@ final class Hooks {
     private static void journal(RegionDataController data, Path dummy, Land land, boolean blocks) throws IOException, ReflectiveOperationException {
         RegionFileStorage storage = data.getCache();
         RegionStorageInfo info = (RegionStorageInfo) field(RegionFileStorage.class, "info").get(storage);
-        field(RegionFileStorage.class, "regionCache").set(storage, new OneFile(new JournalFile(info, Files.createDirectories(dummy), land, blocks)));
+        List<Optional<RegionFile>> files = new ArrayList<>();
+        for (int i = 0; i < (blocks ? AT_ONCE : 1); i++) files.add(Optional.of(new JournalFile(info, Files.createDirectories(dummy), land, blocks)));
+        field(RegionFileStorage.class, "regionCache").set(storage, new NoFiles(files));
     }
 
-    /** Paper looks here for the file of every region first, and always finds the same one. */
-    private static final class OneFile extends Long2ObjectLinkedOpenHashMap<Optional<RegionFile>> {
-        private final Optional<RegionFile> file;
+    /**
+     * Paper looks here for the file of every region first. They're all the same, but Paper only reads one chunk of each
+     * at a time. If the storage is on another computer, every chunk takes a while, so each gets the next one.
+     */
+    private static final class NoFiles extends Long2ObjectLinkedOpenHashMap<Optional<RegionFile>> {
+        private final List<Optional<RegionFile>> files;
+        private final AtomicInteger next = new AtomicInteger();
 
-        OneFile(RegionFile file) {
-            this.file = Optional.of(file);
+        NoFiles(List<Optional<RegionFile>> files) {
+            this.files = files;
+        }
+
+        private Optional<RegionFile> next() {
+            return files.get(Math.floorMod(next.getAndIncrement(), files.size()));
         }
 
         @Override
         public Optional<RegionFile> get(long key) {
-            return file;
+            return next();
         }
 
         @Override
         public Optional<RegionFile> getAndMoveToFirst(long key) {
-            return file;
+            return next();
         }
 
         @Override

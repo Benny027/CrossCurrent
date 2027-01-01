@@ -35,12 +35,18 @@ public sealed interface Message {
     /** The leases that got more time. The others aren't the worker's anymore. Now is what the master's clock said. */
     record Renewed(List<Long> versions, long now) implements Message {}
 
+    /** What time is it? As small as possible, because only a fast answer says it exactly. Answered with Time. */
+    record AskTime() implements Message {}
+
+    record Time(long now) implements Message {}
+
     record Grant(Lease lease, long grantedAt) implements Message {}
 
     /** Get ready for a change. Answered with Ready. */
     record Prepare(Change change) implements Message {}
 
-    record Ready(long change, boolean ok) implements Message {}
+    /** If it isn't ok, why says what's wrong, for whoever reads the master's log. */
+    record Ready(long change, boolean ok, String why) implements Message {}
 
     record Commit(long change) implements Message {}
 

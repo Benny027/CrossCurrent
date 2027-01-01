@@ -23,6 +23,7 @@ is in the package `secure`, which the GUI uses too:
 |---|---|
 | `ClusterKey` | The key and its file |
 | `Handshake` | Both sides prove that they have the key, and agree on new keys for this connection |
+| `Packer` | Compresses what workers send about players, if it goes to another computer |
 | `Sealer` | Encrypts each message, and notices when one was changed, repeated or left out |
 | `SecureConnection` | Both of them on a network connection |
 | `Address` | Where a machine can be reached. Refuses everything but this computer and home networks |

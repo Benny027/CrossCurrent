@@ -15,6 +15,7 @@ import java.security.spec.PKCS8EncodedKeySpec;
 import java.security.spec.X509EncodedKeySpec;
 import java.util.Arrays;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Random;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
@@ -113,6 +114,27 @@ class SecureConnectionTest {
             byte[] sealed = s[0].seal(new byte[] {(byte) i}, 0, 1);
             assertEquals((byte) i, s[1].open(sealed, 0, sealed.length)[0]);
         }
+    }
+
+    @Test
+    void packedThingsComeOutTheSame() throws Exception {
+        Packer there = new Packer(true), same = new Packer(false), here = new Packer(false);
+        Random random = new Random(4);
+        for (int size : new int[] {0, 1, 255, 256, 257, 5_000, Packer.BIGGEST}) {
+            byte[] noise = new byte[size + 3], blocks = new byte[size + 3];
+            random.nextBytes(noise);
+            for (int i = 0; i < blocks.length; i++) blocks[i] = (byte) (i / 16 % 5);
+            for (byte[] data : new byte[][] {noise, blocks}) {
+                for (Packer p : List.of(there, same)) {
+                    byte[] packed = p.pack(data, 3, size);
+                    assertTrue(packed.length <= size + 1);
+                    if (p == there && data == blocks && size > 4_000) assertTrue(packed.length < size / 10);
+                    assertArrayEquals(Arrays.copyOfRange(data, 3, size + 3), here.unpack(packed));
+                }
+            }
+        }
+        assertThrows(java.security.GeneralSecurityException.class, () -> here.unpack(new byte[] {1, 2, 3}));
+        assertThrows(java.security.GeneralSecurityException.class, () -> here.unpack(new byte[0]));
     }
 
     // ---- Real connections ----
