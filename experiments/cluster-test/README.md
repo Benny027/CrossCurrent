@@ -159,9 +159,43 @@ They flew around everywhere, all went to one place, built there between 600 vill
 **Not tested**
 
 - Moving land while a real player is on it. Only the pretend players did that.
-- More than one computer, and a slow network.
-- Really cutting the power, and running it for hours.
+- An hour or more on several computers without trouble, and if builds are still there after both workers went away.
+- Several computers with cables, and more than three.
+- Cutting the power of the computer with the storage, and running it for hours.
 - The setup on Linux, or on a computer that never had Gradle or Java before.
+
+### Three computers on Wi-Fi
+
+**On December 31, 2026**, with the program and its `bots` command, not with `test.sh`. A Mac ran the master, the storage
+and the gateway, and two Windows 11 laptops ran one worker each. All of them were on home Wi-Fi, where an answer took about
+40 to 100 ms. 15 pretend players flew around.
+
+| | |
+|---|---|
+| Longest time without trouble | **About 55 minutes.** Then a laptop fell asleep |
+| MSPT when it had settled | About 20 on both laptops. Short peaks of 30 to 80 |
+| Players | 10 and 5 when it was checked. The worker with 5 was just as busy |
+| From the workers to the gateway | About 10 Mbit/s for all 15 together |
+| Bots disconnected in the first 35 minutes | None |
+
+**When a laptop went away**
+
+- With its network turned off on purpose, its land went to the other one when the 10 seconds without an answer were over.
+  It got land again 2 seconds after it was back.
+- 55 minutes into the long run, one laptop was gone for about 20 seconds and came back when someone touched it. It had most
+  likely fallen asleep. Its land moved over and back again.
+- Later the same laptop lost its network three times in three minutes and stayed away, while its worker still ran. The
+  other one had everything for 9 minutes and then turned off completely, probably because it wasn't charging. So the full
+  hour **hasn't been passed yet**.
+
+**What was wrong before that, and is fixed now**
+
+- Everything about players was sent without compressing it: about 30 Mbit/s from one laptop, which filled the Wi-Fi.
+- A worker refused to move land when it didn't know the time to 25 ms, so on Wi-Fi land hardly ever moved.
+- Chunks came from the storage one at a time, so each had to wait for the one before it.
+- A worker stood still for every chunk at its new border. It was silent for more than 10 seconds, lost the land, came
+  back and got it again, over and over.
+- A worker couldn't turn off while chunks were still loading.
 
 ## Files
 

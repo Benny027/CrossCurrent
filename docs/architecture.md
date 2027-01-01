@@ -888,7 +888,8 @@ gigabit. Latency matters more than raw speed.
 **Tiers**
 - **Testing (R715):** VMs talk through the host's virtual switch, which is
   already very fast. No network cards needed.
-- **Minimum:** wired 1 Gb Ethernet. Never Wi-Fi between cluster machines.
+- **Minimum:** wired 1 Gb Ethernet. Wi-Fi is only for trying it out. It works
+  at home, but it's slow, and a worker is gone with every drop.
 - **Recommended for large servers:** 10 Gb SFP+ cards in PCIe slots (used
   cards such as Mellanox ConnectX-3 or Intel X520 are inexpensive).
   - Same rack, short runs: DAC (direct-attach copper) cables, cheaper than

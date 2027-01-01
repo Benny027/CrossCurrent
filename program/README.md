@@ -5,8 +5,8 @@ a folder for every machine and starts them.
 
 > [!WARNING]
 > **An early preview, not for a real server.** It only works on one computer or in your home network. Don't open its
-> ports to the internet. Running it on several computers hasn't been tried on real ones yet, only on one Mac that
-> pretended to be two.
+> ports to the internet. On several computers it has only been tried once, for [one evening](../experiments/cluster-test#three-computers-on-wi-fi)
+> with a Mac and two Windows laptops.
 
 ## Start it
 
@@ -68,14 +68,41 @@ The computer where you ran the jar is the main one. This puts `worker-b` on anot
 5. Open a terminal in that folder there, and run `java -jar crosscurrent.jar`. When it says **Joined the cluster**, it
    gets its part of the land.
 
+6. To see if it works, type `leasemap` and then `bots 10` on the main computer. Both workers should get land. The bots
+   need the whitelist off on every worker. For a worker on another computer, type `whitelist off` in its own window.
+
 Several go behind each other: `elsewhere=worker-b=192.168.1.21, worker-c=192.168.1.22`. The `gateway`, `storage` and
 `master` can be elsewhere in the same way, but only workers have been tried. The `gui` folder also works on another
 computer: copy it and open the jar in it.
 
-- **If it can't connect**, a firewall may block it. Both computers have to let Java accept connections.
+### Before you leave it running
+
+- **Turn off sleep on every computer**, and hibernation too. On some laptops, turning off the screen already cuts the
+  network, so let it stay on. On a Mac, `caffeinate -i` keeps it awake for as long as it runs. Leave laptops open.
+- **Plug in every laptop, and check that it's really charging.** Running a server empties a battery quickly.
+- **Use network cables if you can.** Wi-Fi works, but every drop takes that worker away until it's back.
+- **Look at the MSPT of every worker** in the GUI or with `/workers list`. Over 50 the game slows down. A slower computer
+  gets fewer players, because land is shared by how hard each worker has to work, and not only by the number of players.
+
+### If something goes wrong
+
+| What you see | What to do |
+|---|---|
+| A worker never joins | Start the main computer first. Look in `plugins/CrossCurrent/config.yml` in the worker's folder: `master` and `storage` need the main computer's address, and `address` and `players` the worker's own. If one is `127.0.0.1`, the folder was copied before the addresses were filled in |
+| It still can't connect | A firewall may block it. All computers have to let Java accept connections |
+| `It refused this machine`, or a different version | Every computer needs the same `crosscurrent.jar` and the same `cluster.key` |
+| `No reply for 10s` | The worker froze, fell asleep or lost its network. Its land goes to the others. It joins again by itself when it's back |
+| `The connection to the master is slow` | It still works, but land stands still a bit longer when it moves. A cable helps |
+| `already locked` when a worker starts | The old one is still running. Wait a minute, or restart that computer |
+
+Before you ask for help, copy `master/log.txt` and `gateway/log.txt`. They start empty again after every restart.
+
+### Good to know about several computers
+
 - **Only run each worker once.** If the same worker is on two computers, the second one is refused.
 - **After changing addresses**, start the main computer first. It says which folders have to be copied again.
-- **For a new version**, put the new `crosscurrent.jar` in the main folder and in every folder on another computer.
+- **For a new version**, turn everything off and put the new `crosscurrent.jar` in the main folder and in every folder on
+  another computer. It goes next to `paper.jar`, not in `plugins`. Nothing else has to be copied.
 - **Turning off the main computer** leaves the other workers on. They stop running land until it's back.
 
 `cluster.key` is what lets a machine in, and everything between the machines is encrypted with it. It's already in every
@@ -138,7 +165,8 @@ start the [cluster test](../experiments/cluster-test) once before that.
 
 ## Not done yet
 
-- Trying it on real separate computers, and over the internet, which needs more protection.
+- A long run on several computers without trouble, and checking there that builds are still there after a restart.
+- Running it over the internet, which needs more protection.
 - Certificates, so that a single machine can be thrown out without a new key for all others.
-- Trying it on Windows and Linux.
+- Trying it on Linux, and the main computer on Windows. Only workers have run on Windows.
 - More than one gateway.
